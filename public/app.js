@@ -622,7 +622,7 @@ async function loadCollectorDevices() {
       const lastSeen = result.lastCollectorSeenAt
         ? ` Last contact: ${formatTime(result.lastCollectorSeenAt)}.`
         : '';
-      message.textContent = `Collector is offline or has not checked in recently. Opening router admin pages alone does not send device data. On the laptop, run "npm run collector:routers" and keep it running.${lastSeen} Refresh devices only reloads saved snapshots.`;
+      message.textContent = `Collector is offline or has not checked in recently. The Windows startup task runs it automatically at sign-in; keep the laptop awake and connected to both router networks. If the task is not installed yet, run "npm run collector:install-startup" once. Opening router admin pages alone does not send device data.${lastSeen} Refresh devices only reloads saved snapshots.`;
     } else {
       message.classList.add('collector-online');
       message.textContent = `Collector is online. Devices update automatically from router snapshots.${result.lastCollectorSeenAt ? ` Last check-in: ${formatTime(result.lastCollectorSeenAt)}.` : ''}`;
