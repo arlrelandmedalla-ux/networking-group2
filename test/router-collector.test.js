@@ -4,6 +4,8 @@ const {
   isTransientRequestError,
   prioritizeRefreshRequests,
   getRoutersToScan,
+  scanRoutersConcurrently,
+  getNextCycleDelayMs,
   parseConnectedRows,
   parseDhcpRows,
   validIpv4,
@@ -168,6 +170,31 @@ test('collector scans only routers opened from the admin IP links', () => {
     getRoutersToScan(routers, new Set(['192.168.3.1']), new Set(['192.168.3.1']), new Map()),
     []
   );
+});
+
+test('collector scans activated routers concurrently', async () => {
+  const routers = [
+    { ipAddress: '192.168.2.1' },
+    { ipAddress: '192.168.3.1' }
+  ];
+  const started = [];
+  let releaseScans;
+  const scanGate = new Promise((resolve) => { releaseScans = resolve; });
+
+  const scanning = scanRoutersConcurrently(routers, async (router) => {
+    started.push(router.ipAddress);
+    await scanGate;
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.deepEqual(started, ['192.168.2.1', '192.168.3.1']);
+  releaseScans();
+  await scanning;
+});
+
+test('collector schedules the next cycle relative to the previous cycle start', () => {
+  assert.equal(getNextCycleDelayMs(3000, 1000, 2500), 1500);
+  assert.equal(getNextCycleDelayMs(3000, 1000, 5000), 0);
 });
 
 test('collector joins live router devices to DHCP MACs without exposing raw MAC addresses', () => {

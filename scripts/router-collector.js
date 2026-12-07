@@ -230,6 +230,14 @@ function getRoutersToScan(routers, routersWithoutLocalInterface, activatedRouter
   return prioritizeRefreshRequests(eligibleRouters, processedRefreshRequests);
 }
 
+async function scanRoutersConcurrently(routers, scanRouter) {
+  await Promise.all(routers.map((router) => scanRouter(router)));
+}
+
+function getNextCycleDelayMs(interval, cycleStartedAt, now = Date.now()) {
+  return Math.max(0, interval - (now - cycleStartedAt));
+}
+
 function routerUrl(ipAddress) {
   return `http://${ipAddress}/`;
 }
@@ -267,11 +275,11 @@ async function main() {
   loadLocalConfig();
   const appUrl = String(process.env.COLLECTOR_APP_URL || '').trim();
   const secret = String(process.env.COLLECTOR_SECRET || '');
-  const interval = Number(process.env.COLLECTOR_INTERVAL_MS || 10000);
+  const interval = Number(process.env.COLLECTOR_INTERVAL_MS || 3000);
   const pairingPort = Number(process.env.COLLECTOR_PAIRING_PORT || 3180);
   if (!appUrl || !/^https?:\/\//i.test(appUrl)) throw new Error('Set COLLECTOR_APP_URL to the deployed app URL.');
   if (Buffer.byteLength(secret) < 32) throw new Error('Set COLLECTOR_SECRET to the same random secret as ROUTER_COLLECTOR_SECRET (32 bytes minimum).');
-  if (!Number.isSafeInteger(interval) || interval < 5000) throw new Error('COLLECTOR_INTERVAL_MS must be an integer of at least 5000.');
+  if (!Number.isSafeInteger(interval) || interval < 3000) throw new Error('COLLECTOR_INTERVAL_MS must be an integer of at least 3000.');
   if (!Number.isSafeInteger(pairingPort) || pairingPort < 1024 || pairingPort > 65535) {
     throw new Error('COLLECTOR_PAIRING_PORT must be an integer between 1024 and 65535.');
   }
@@ -289,6 +297,7 @@ async function main() {
   try {
     console.log('Router collector is running in the background. Click a saved router IP in QR Admin to open and sign in to that router.');
     while (!stopping) {
+      const cycleStartedAt = Date.now();
       let routers;
       try {
         ({ routers } = await requestJson(baseUrl, secret, '/api/collector/config'));
@@ -384,7 +393,7 @@ async function main() {
         activatedRouters,
         processedRefreshRequests
       );
-      for (const router of routersToScan) {
+      await scanRoutersConcurrently(routersToScan, async (router) => {
         const refreshRequestId = router.refreshRequestId;
         const refreshRequested = refreshRequestId
           && processedRefreshRequests.get(router.ipAddress) !== refreshRequestId;
@@ -403,8 +412,9 @@ async function main() {
         } finally {
           if (refreshRequested) processedRefreshRequests.set(router.ipAddress, refreshRequestId);
         }
-      }
-      await new Promise((resolve) => setTimeout(resolve, interval));
+      });
+      const delay = getNextCycleDelayMs(interval, cycleStartedAt);
+      if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
     }
   } finally {
     try {
@@ -435,6 +445,8 @@ module.exports = {
   isTransientRequestError,
   prioritizeRefreshRequests,
   getRoutersToScan,
+  scanRoutersConcurrently,
+  getNextCycleDelayMs,
   parseConnectedRows,
   parseDhcpRows,
   validIpv4,

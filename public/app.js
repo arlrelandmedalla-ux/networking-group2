@@ -25,6 +25,7 @@ let scanInProgress = false;
 const MAX_VISIBLE_COLLECTOR_DEVICES = 3;
 let showAllCollectorDevices = false;
 let knownCollectorDeviceIds = new Set();
+let activeUsersInFlight = false;
 
 async function api(url, options = {}) {
   const response = await fetch(url, { cache: 'no-store', headers: { 'Content-Type': 'application/json' }, ...options });
@@ -667,19 +668,25 @@ async function loadCollectorDevices() {
   }
 }
 async function loadActiveUsers() {
-  const users = await api('/api/admin/active-users'); const body = $('#active-users'); body.innerHTML = '';
-  if (!users.length) body.innerHTML = '<tr><td colspan="7" class="empty">No active visits.</td></tr>';
-  users.forEach((user) => {
-    const row = document.createElement('tr');
-    const isDisconnected = user.currentArea === 'Disconnected';
-    const areaCell = `${escapeHtml(user.currentArea || 'Unmapped')}${isDisconnected ? '<small class="tracking-hint">If the phone moved to another router, pair it from its visitor QR page on that Wi-Fi.</small>' : ''}`;
-    const ipCell = user.currentIp
-      ? escapeHtml(user.currentIp)
-      : '<span title="Pair this phone from its visitor QR page">Pair phone from QR page</span>';
-    row.innerHTML = `<td>${user.id}</td><td>${escapeHtml(user.name)}</td><td>${escapeHtml(user.email || '—')}</td><td>${areaCell}</td><td>${ipCell}</td><td>${formatTime(user.timeIn)}</td><td>${formatTime(user.timeOut)}</td>`;
-    body.append(row);
-  });
-  $('#last-updated').textContent = `Updated ${new Date().toLocaleTimeString()}`;
+  if (activeUsersInFlight) return;
+  activeUsersInFlight = true;
+  try {
+    const users = await api('/api/admin/active-users'); const body = $('#active-users'); body.innerHTML = '';
+    if (!users.length) body.innerHTML = '<tr><td colspan="7" class="empty">No active visits.</td></tr>';
+    users.forEach((user) => {
+      const row = document.createElement('tr');
+      const isDisconnected = user.currentArea === 'Disconnected';
+      const areaCell = `${escapeHtml(user.currentArea || 'Unmapped')}${isDisconnected ? '<small class="tracking-hint">If the phone moved to another router, pair it from its visitor QR page on that Wi-Fi.</small>' : ''}`;
+      const ipCell = user.currentIp
+        ? escapeHtml(user.currentIp)
+        : '<span title="Pair this phone from its visitor QR page">Pair phone from QR page</span>';
+      row.innerHTML = `<td>${user.id}</td><td>${escapeHtml(user.name)}</td><td>${escapeHtml(user.email || '—')}</td><td>${areaCell}</td><td>${ipCell}</td><td>${formatTime(user.timeIn)}</td><td>${formatTime(user.timeOut)}</td>`;
+      body.append(row);
+    });
+    $('#last-updated').textContent = `Updated ${new Date().toLocaleTimeString()}`;
+  } finally {
+    activeUsersInFlight = false;
+  }
 }
 function escapeHtml(value) { const div = document.createElement('div'); div.textContent = value; return div.innerHTML; }
 function timestampMilliseconds(value) {
@@ -865,7 +872,7 @@ setInterval(() => {
   if (!$('#dashboard').classList.contains('hidden')) {
     loadActiveUsers().catch(() => {});
   }
-}, 5000);
+}, 3000);
 setInterval(() => {
   if (!$('#dashboard').classList.contains('hidden')) loadCollectorDevices();
 }, 10000);
