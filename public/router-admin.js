@@ -1,7 +1,20 @@
-function openRouterAdminWindow(ipAddress, openWindow = (url, target, features) => window.open(url, target, features)) {
-  const popup = openWindow(`http://${ipAddress}/`, '_blank', 'popup,width=1280,height=850');
-  if (!popup) return false;
-  popup.opener = null;
+async function openRouterAdminWindow(ipAddress, pairingUrl, fetchImpl = (...args) => fetch(...args)) {
+  if (!pairingUrl) {
+    throw new Error(`The collector has no local connection for ${ipAddress}. Run "npm run collector:install-startup" once on the laptop; npm run dev is not needed.`);
+  }
+  const response = await fetchImpl(`${pairingUrl}/open-admin`, {
+    method: 'POST',
+    cache: 'no-store',
+    credentials: 'omit'
+  });
+  let result;
+  try {
+    result = await response.json();
+  } catch (error) {
+    throw new Error(`Could not read the collector response: ${error.message}`);
+  }
+  if (!response.ok) throw new Error(result?.error || `The collector returned HTTP ${response.status}.`);
+  if (!result?.ok) throw new Error('The collector did not open its router window.');
   return true;
 }
 

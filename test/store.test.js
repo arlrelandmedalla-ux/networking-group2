@@ -1,7 +1,30 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const bcrypt = require('bcryptjs');
-const { createSqliteStore, initializeSqlite, userDocumentId } = require('../store');
+const { createSqliteStore, createStore, initializeSqlite, userDocumentId } = require('../store');
+
+test('Vercel requires durable Firebase credentials instead of temporary SQLite storage', async (t) => {
+  const originalEnvironment = {
+    VERCEL: process.env.VERCEL,
+    FIREBASE_SERVICE_ACCOUNT: process.env.FIREBASE_SERVICE_ACCOUNT,
+    GOOGLE_APPLICATION_CREDENTIALS: process.env.GOOGLE_APPLICATION_CREDENTIALS
+  };
+  t.after(() => {
+    Object.entries(originalEnvironment).forEach(([key, value]) => {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    });
+  });
+
+  process.env.VERCEL = '1';
+  delete process.env.FIREBASE_SERVICE_ACCOUNT;
+  delete process.env.GOOGLE_APPLICATION_CREDENTIALS;
+
+  await assert.rejects(
+    createStore({ adminEmail: 'admin@example.com', adminPassword: 'test-password' }),
+    /Persistent storage is not configured for Vercel/
+  );
+});
 
 test('SQLite store supports visitor registration, tracking, records, and admin setup', async (t) => {
   const database = initializeSqlite(':memory:');

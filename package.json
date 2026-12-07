@@ -9,6 +9,7 @@
     "dev": "node --watch server.js",
     "test": "node --test",
     "collector:routers": "node scripts/router-collector.js",
+    "collector:install-startup": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-router-collector-startup.ps1",
     "migrate:firestore": "node scripts/migrate-sqlite-to-firestore.js"
   },
   "dependencies": {

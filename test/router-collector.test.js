@@ -5,8 +5,108 @@ const {
   prioritizeRefreshRequests,
   parseConnectedRows,
   parseDhcpRows,
-  validIpv4
+  validIpv4,
+  getOrCreateRouterPage,
+  openConnectedDevicesCard,
+  waitForManualLogin
 } = require('../scripts/router-collector');
+
+test('collector skips the Basic menu when the connected devices card is already shown', async () => {
+  const calls = [];
+  const card = {
+    filter: () => card,
+    first: () => card,
+    count: async () => 1,
+    isVisible: async () => true,
+    click: async (options) => calls.push(options)
+  };
+  const page = {
+    getByText: (text, options) => {
+      assert.equal(text, 'Connected Devices');
+      assert.deepEqual(options, { exact: false });
+      return card;
+    },
+    locator: () => {
+      throw new Error('Should not try to find the Basic menu when its card is already visible.');
+    }
+  };
+
+  await openConnectedDevicesCard(page);
+
+  assert.deepEqual(calls, [{ timeout: 10000 }]);
+});
+
+test('collector finds the connected devices card inside a router frame', async () => {
+  const calls = [];
+  const card = {
+    filter: () => card,
+    first: () => card,
+    count: async () => 1,
+    isVisible: async () => true,
+    click: async (options) => calls.push(options)
+  };
+  const mainPage = {
+    getByText: () => ({ filter: () => ({ first: () => ({ count: async () => 0 }) }) }),
+    frames: () => [mainPage, frame]
+  };
+  const frame = {
+    getByText: () => card
+  };
+
+  await openConnectedDevicesCard(mainPage);
+
+  assert.deepEqual(calls, [{ timeout: 10000 }]);
+});
+
+test('collector waits for a visible router password field to disappear before scanning', async () => {
+  const selector = '#lgPwd, input[type="password"], input[name*="pwd" i], input[name*="pass" i]';
+  let releaseWait;
+  let completed = false;
+  const frame = {
+    locator: (actualSelector) => {
+      assert.equal(actualSelector, selector);
+      return {
+        count: async () => 1,
+        nth: (index) => {
+          assert.equal(index, 0);
+          return { isVisible: async () => true };
+        }
+      };
+    },
+    waitForFunction: async (predicate, actualSelector, options) => {
+      assert.equal(typeof predicate, 'function');
+      assert.equal(actualSelector, selector);
+      assert.deepEqual(options, { timeout: 5 * 60 * 1000 });
+      await new Promise((resolve) => { releaseWait = resolve; });
+    }
+  };
+  const waiting = waitForManualLogin({ frames: () => [frame] }, '192.168.2.1')
+    .then(() => { completed = true; });
+
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(completed, false);
+  releaseWait();
+  await waiting;
+  assert.equal(completed, true);
+});
+
+test('collector opens the router page when a persistent context has no open tabs', async () => {
+  const navigations = [];
+  const page = {
+    url: () => 'about:blank',
+    goto: async (...args) => navigations.push(args)
+  };
+  const context = {
+    pages: () => [],
+    newPage: async () => page
+  };
+
+  assert.equal(await getOrCreateRouterPage(context, '192.168.3.1'), page);
+  assert.deepEqual(navigations, [[
+    'http://192.168.3.1/',
+    { waitUntil: 'domcontentloaded', timeout: 45000 }
+  ]]);
+});
 
 test('collector retries transient API failures but not configuration or authentication errors', () => {
   assert.equal(isTransientRequestError(new TypeError('fetch failed')), true);

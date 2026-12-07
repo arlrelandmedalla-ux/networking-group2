@@ -86,7 +86,7 @@
               <div class="dashboard-heading"><div><p class="eyebrow">Daily overview</p><h2>Home</h2></div><span id="last-updated" class="muted"></span></div>
               <div class="card">
                 <h3>Router LAN IP and Area Mapping</h3>
-                <p class="muted">Ilagay ang admin/LAN IP ng bawat Mercusys router, hindi IP ng visitor o WAN IP. I-click ang naka-save na router IP para magbukas ng hiwalay na Chrome window; payagan ang pop-ups kung hihingin ng browser. Halimbawa: 192.168.2.1 = Area 1; 192.168.3.1 = Area 2.</p>
+                <p class="muted">Ilagay ang admin/LAN IP ng bawat Mercusys router, hindi IP ng visitor o WAN IP. I-click ang naka-save na router IP para ipakita ang Chrome window ng collector; mag-login doon kung hihingin. Pagkatapos, ini-scan ng collector ang router at kusang nagre-refresh ang tracker. Halimbawa: 192.168.2.1 = Area 1; 192.168.3.1 = Area 2.</p>
                 <form id="router-form" class="router-form">
                   <div id="router-inputs"><div class="router-row"><input class="router-ip" placeholder="192.168.2.1" aria-label="Router LAN IP address" required><input class="area-name" placeholder="Area 1" aria-label="Area name" required><button class="remove-row" type="button" aria-label="Remove row">×</button></div></div>
                   <div class="form-actions"><button id="add-router-row" class="secondary" type="button">+ Add another</button><button class="primary" type="submit">Save mappings</button></div>
@@ -95,7 +95,7 @@
               </div>
               <div class="card">
                 <div class="table-heading">
-                  <div><h3>Connected-device tracking</h3><p class="muted">Hindi sapat na bukas lang ang router admin pages. Sa laptop na nakakonekta sa mga router, patakbuhin ang <code>npm run collector:routers</code> at panatilihing bukas ang terminal. Awtomatikong nagre-refresh ang list kada 10 segundo; bagong device muna. I-pair ang phone nang isang beses sa visitor QR page; awtomatikong ili-link ang susunod na router kapag na-detect ang device.</p></div>
+                  <div><h3>Connected-device tracking</h3><p class="muted">Sa Windows laptop na nakakonekta sa mga router, i-set up nang isang beses ang collector para awtomatiko itong tumakbo sa pag-sign in; hindi kailangang patakbuhin ang <code>npm run dev</code>. Panatilihing bukas ang laptop at router networks. Awtomatikong nagre-refresh ang list kada 10 segundo; bagong device muna. I-pair ang phone nang isang beses sa visitor QR page; awtomatikong ili-link ang susunod na router kapag na-detect ang device.</p></div>
                   <button id="refresh-collector-devices" class="secondary" type="button">Refresh devices</button>
                 </div>
                 <p id="collector-message" class="message collector-message" role="status"></p>

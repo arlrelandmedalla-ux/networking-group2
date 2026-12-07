@@ -5,6 +5,7 @@ node_modules/
 !.env.router-collector.example
 .env.router-collector
 .router-collector-data/
+router-collector.log
 tracker.db
 tracker.db-shm
 tracker.db-wal

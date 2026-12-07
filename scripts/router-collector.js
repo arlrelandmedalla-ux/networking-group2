@@ -8,6 +8,10 @@ const localEnvPath = path.join(__dirname, '..', '.env.router-collector');
 const ipv4Pattern = /\b(?:\d{1,3}\.){3}\d{1,3}\b/;
 const macPattern = /\b(?:[a-f0-9]{2}[:-]){5}[a-f0-9]{2}\b/i;
 
+function getPageFrames(page) {
+  return typeof page.frames === 'function' ? page.frames() : [page];
+}
+
 function loadLocalConfig() {
   if (!fs.existsSync(localEnvPath)) return;
   const contents = fs.readFileSync(localEnvPath, 'utf8');
@@ -81,15 +85,17 @@ function parseConnectedRows(rows, leases, deviceIdSecret) {
 
 async function visibleText(page, text) {
   const selector = 'li, a, button, [role="button"], [role="menuitem"], tr, td, th, [role="row"], [role="cell"], div, span';
-  const matches = await page.locator(selector)
-    .evaluateAll((elements, expected) => elements
-      .map((element, index) => ({ element, index, text: element.innerText?.trim() || '' }))
-      .filter(({ element, text }) => element.getClientRects().length > 0
-        && text.split(/\s+/).join(' ') === expected)
-      .map(({ index }) => index), text);
-  for (const index of matches) {
-    const match = page.locator(selector).nth(index);
-    if (await match.isVisible()) return match;
+  for (const frame of getPageFrames(page)) {
+    const matches = await frame.locator(selector)
+      .evaluateAll((elements, expected) => elements
+        .map((element, index) => ({ element, index, text: element.innerText?.trim() || '' }))
+        .filter(({ element, text }) => element.getClientRects().length > 0
+          && text.split(/\s+/).join(' ') === expected)
+        .map(({ index }) => index), text);
+    for (const index of matches) {
+      const match = frame.locator(selector).nth(index);
+      if (await match.isVisible()) return match;
+    }
   }
   throw new Error(`Router menu item "${text}" was not found or visible.`);
 }
@@ -101,33 +107,64 @@ async function clickMenuPath(page, labels) {
   }
 }
 
+async function openConnectedDevicesCard(page) {
+  const clickConnectedDevicesCard = async () => {
+    for (const frame of getPageFrames(page)) {
+      const card = frame.getByText('Connected Devices', { exact: false })
+        .filter({ hasText: 'Connected Devices' })
+        .first();
+      if (await card.count() && await card.isVisible()) {
+        await card.click({ timeout: 10000 }).catch(() => {});
+        return true;
+      }
+    }
+    return false;
+  };
+  if (!await clickConnectedDevicesCard()) {
+    await clickMenuPath(page, ['Basic']);
+    await clickConnectedDevicesCard();
+  }
+}
+
 async function waitForManualLogin(page, routerIp) {
-  const passwordInput = page.locator('#lgPwd, input[type="password"], input[name*="pwd" i], input[name*="pass" i]');
-  const passwordInputCount = await passwordInput.count();
-  if (!passwordInputCount) return;
-  if (!await passwordInput.first().isVisible()) return;
-  console.log(`Sign in to router ${routerIp} in the opened Chrome window. The collector will not read or save the password.`);
-  await page.waitForFunction(() => {
-    const input = document.querySelector('#lgPwd');
-    return !input || getComputedStyle(input).display === 'none' || input.offsetParent === null;
-  }, null, { timeout: 5 * 60 * 1000 });
+  const selector = '#lgPwd, input[type="password"], input[name*="pwd" i], input[name*="pass" i]';
+  for (const frame of getPageFrames(page)) {
+    const passwordInputs = frame.locator(selector);
+    const passwordInputCount = await passwordInputs.count();
+    let hasVisiblePasswordInput = false;
+    for (let index = 0; index < passwordInputCount; index += 1) {
+      if (await passwordInputs.nth(index).isVisible()) {
+        hasVisiblePasswordInput = true;
+        break;
+      }
+    }
+    if (!hasVisiblePasswordInput) continue;
+
+    console.log(`Sign in to router ${routerIp} in the opened Chrome window. The collector will not read or save the password.`);
+    await frame.waitForFunction((inputSelector) => Array.from(document.querySelectorAll(inputSelector))
+      .every((input) => !input.getClientRects().length
+        || getComputedStyle(input).visibility === 'hidden'), selector, { timeout: 5 * 60 * 1000 });
+    return;
+  }
 }
 
 async function readTableRows(page) {
-  return page.locator('tr, [role="row"], li').evaluateAll((rows) => rows
-    .filter((row) => row.getClientRects().length > 0)
-    .map((row) => {
-      const cells = Array.from(row.querySelectorAll('th, td, [role="cell"]'))
-        .map((cell) => cell.innerText.trim())
-        .filter(Boolean);
-      if (cells.length) return cells;
-      if (row.matches('li')) {
-        const text = row.innerText.trim();
-        return text ? text.split(/\n+/).map((line) => line.trim()).filter(Boolean) : [];
-      }
-      return [];
-    })
-    .filter((cells) => cells.length > 0));
+  const rowsByFrame = await Promise.all(getPageFrames(page).map((frame) => frame.locator('tr, [role="row"], li')
+    .evaluateAll((rows) => rows
+      .filter((row) => row.getClientRects().length > 0)
+      .map((row) => {
+        const cells = Array.from(row.querySelectorAll('th, td, [role="cell"]'))
+          .map((cell) => cell.innerText.trim())
+          .filter(Boolean);
+        if (cells.length) return cells;
+        if (row.matches('li')) {
+          const text = row.innerText.trim();
+          return text ? text.split(/\n+/).map((line) => line.trim()).filter(Boolean) : [];
+        }
+        return [];
+      })
+      .filter((cells) => cells.length > 0))));
+  return rowsByFrame.flat();
 }
 
 async function collectRouterDevices(page, routerIp) {
@@ -135,13 +172,10 @@ async function collectRouterDevices(page, routerIp) {
   await waitForManualLogin(page, routerIp);
   await page.waitForTimeout(1500);
 
-  await clickMenuPath(page, ['Basic']);
-  const connectedDevicesCard = page.getByText('Connected Devices', { exact: false }).filter({ hasText: 'Connected Devices' }).first();
-  if (await connectedDevicesCard.count()) {
-    await connectedDevicesCard.click({ timeout: 10000 }).catch(() => {});
-  }
+  await openConnectedDevicesCard(page);
   const activeRows = await readTableRows(page);
-  const activeText = await page.locator('body').innerText();
+  const activeText = (await Promise.all(getPageFrames(page)
+    .map((frame) => frame.locator('body').innerText()))).join('\n');
   const activeRowsWithIp = activeRows.filter((cells) => ipv4Pattern.test(cells.join(' ')));
   const connectedCount = activeText.match(/Connected Devices\s*(?:[:(]|\s)\s*(\d+)/i);
   if (!activeRowsWithIp.length && (!connectedCount || Number(connectedCount[1]) !== 0)) {
@@ -192,6 +226,14 @@ function routerUrl(ipAddress) {
   return `http://${ipAddress}/`;
 }
 
+async function getOrCreateRouterPage(context, routerIp) {
+  const page = context.pages()[0] || await context.newPage();
+  if (page.url() === 'about:blank') {
+    await page.goto(routerUrl(routerIp), { waitUntil: 'domcontentloaded', timeout: 45000 });
+  }
+  return page;
+}
+
 async function main() {
   loadLocalConfig();
   const appUrl = String(process.env.COLLECTOR_APP_URL || '').trim();
@@ -210,6 +252,7 @@ async function main() {
   const pairingSnapshots = new Map();
   const pairingServers = new Map();
   const processedRefreshRequests = new Map();
+  const focusRequestedRouters = new Set();
   let stopping = false;
   process.once('SIGINT', () => { stopping = true; });
   process.once('SIGTERM', () => { stopping = true; });
@@ -234,6 +277,7 @@ async function main() {
           await context.close();
           contexts.delete(ipAddress);
           processedRefreshRequests.delete(ipAddress);
+          focusRequestedRouters.delete(ipAddress);
         }
       }
       for (const [ipAddress, pairing] of pairingServers) {
@@ -245,10 +289,12 @@ async function main() {
       }
 
       const pairingEndpoints = [];
+      const routersWithoutLocalInterface = new Set();
       for (const router of routers) {
         const localInterface = findInterfaceForRouter(router.ipAddress);
         const existing = pairingServers.get(router.ipAddress);
         if (!localInterface) {
+          routersWithoutLocalInterface.add(router.ipAddress);
           if (existing) {
             await new Promise((resolve) => existing.server.close(resolve));
             pairingServers.delete(router.ipAddress);
@@ -265,6 +311,15 @@ async function main() {
             areaName: router.areaName,
             allowedOrigin: new URL(baseUrl).origin,
             getSnapshot: () => pairingSnapshots.get(router.ipAddress),
+            openRouterAdmin: async () => {
+              const context = contexts.get(router.ipAddress);
+              const page = context?.pages()[0];
+              if (!page) {
+                focusRequestedRouters.add(router.ipAddress);
+                return;
+              }
+              await page.bringToFront();
+            },
             pairDevice: ({ token, deviceId, routerIp }) => requestJson(baseUrl, secret, '/api/collector/pair', {
               method: 'POST',
               body: { token, deviceId, routerIp }
@@ -297,7 +352,10 @@ async function main() {
         continue;
       }
 
-      const routersToScan = prioritizeRefreshRequests(routers, processedRefreshRequests);
+      const routersToScan = prioritizeRefreshRequests(
+        routers.filter((router) => !routersWithoutLocalInterface.has(router.ipAddress)),
+        processedRefreshRequests
+      );
       for (const router of routersToScan) {
         const refreshRequestId = router.refreshRequestId;
         const refreshRequested = refreshRequestId
@@ -312,11 +370,9 @@ async function main() {
               headless: false
             });
             contexts.set(router.ipAddress, context);
-            const page = context.pages()[0] || await context.newPage();
-            await page.goto(routerUrl(router.ipAddress), { waitUntil: 'domcontentloaded', timeout: 45000 });
-            await waitForManualLogin(page, router.ipAddress);
           }
-          const page = context.pages()[0];
+          const page = await getOrCreateRouterPage(context, router.ipAddress);
+          if (focusRequestedRouters.delete(router.ipAddress)) await page.bringToFront();
           const devices = await collectRouterDevices(page, router.ipAddress);
           const result = await requestJson(baseUrl, secret, '/api/collector/snapshot', {
             method: 'POST',
@@ -362,5 +418,8 @@ module.exports = {
   prioritizeRefreshRequests,
   parseConnectedRows,
   parseDhcpRows,
-  validIpv4
+  validIpv4,
+  getOrCreateRouterPage,
+  openConnectedDevicesCard,
+  waitForManualLogin
 };

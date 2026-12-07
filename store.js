@@ -923,14 +923,15 @@ async function createFirestoreStore() {
 }
 
 async function createStore({ adminEmail, adminPassword }) {
-  const useFirestore = Boolean(process.env.VERCEL || process.env.FIREBASE_SERVICE_ACCOUNT || process.env.GOOGLE_APPLICATION_CREDENTIALS);
-  if (useFirestore) {
-    if (!process.env.FIREBASE_SERVICE_ACCOUNT && !process.env.GOOGLE_APPLICATION_CREDENTIALS && !process.env.FIREBASE_PROJECT_ID) {
-      console.warn('Firebase credentials are not configured; using temporary SQLite storage on Vercel.');
-      const store = createSqliteStore(initializeSqlite());
-      await store.initializeAdmin(adminEmail, adminPassword);
-      return store;
-    }
+  const hasFirebaseCredentials = Boolean(
+    process.env.FIREBASE_SERVICE_ACCOUNT || process.env.GOOGLE_APPLICATION_CREDENTIALS
+  );
+  if (process.env.VERCEL && !hasFirebaseCredentials) {
+    throw new Error(
+      'Persistent storage is not configured for Vercel. Set FIREBASE_PROJECT_ID and FIREBASE_SERVICE_ACCOUNT before deploying.'
+    );
+  }
+  if (process.env.VERCEL || hasFirebaseCredentials) {
     const store = await createFirestoreStore();
     await store.initializeAdmin(adminEmail, adminPassword);
     return store;

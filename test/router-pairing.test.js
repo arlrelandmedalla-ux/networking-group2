@@ -35,12 +35,14 @@ test('pairing server exposes current-area detection only to the visitor site', a
   const allowedOrigin = 'https://tracker.example';
   let snapshot = { observedAt: Date.now(), devices: [] };
   const paired = [];
+  let openedRouterAdmin = 0;
   const server = createPairingServer({
     routerIp: '192.168.2.1',
     areaName: 'Area 1',
     allowedOrigin,
     getSnapshot: () => snapshot,
-    pairDevice: async (request) => paired.push(request)
+    pairDevice: async (request) => paired.push(request),
+    openRouterAdmin: async () => { openedRouterAdmin += 1; }
   });
   t.after(() => new Promise((resolve) => server.close(resolve)));
   await new Promise((resolve, reject) => {
@@ -96,6 +98,26 @@ test('pairing server exposes current-area detection only to the visitor site', a
   assert.equal(pairPreflight.status, 204);
   assert.match(pairPreflight.headers.get('access-control-allow-methods'), /POST/);
 
+  const openAdminUrl = statusUrl.replace('/status', '/open-admin');
+  const openAdminPreflight = await fetch(openAdminUrl, {
+    method: 'OPTIONS',
+    headers: {
+      Origin: allowedOrigin,
+      'Access-Control-Request-Method': 'POST',
+      'Access-Control-Request-Private-Network': 'true'
+    }
+  });
+  assert.equal(openAdminPreflight.status, 204);
+  assert.equal(openAdminPreflight.headers.get('access-control-allow-origin'), allowedOrigin);
+
+  const openAdminResponse = await fetch(openAdminUrl, {
+    method: 'POST',
+    headers: { Origin: allowedOrigin }
+  });
+  assert.equal(openAdminResponse.status, 200);
+  assert.deepEqual(await openAdminResponse.json(), { ok: true });
+  assert.equal(openedRouterAdmin, 1);
+
   const pairResponse = await fetch(pairUrl, {
     method: 'POST',
     headers: { Origin: allowedOrigin }
@@ -114,6 +136,11 @@ test('pairing server exposes current-area detection only to the visitor site', a
 
   const unauthorized = await fetch(statusUrl, { headers: { Origin: 'https://other.example' } });
   assert.equal(unauthorized.status, 403);
+  const unauthorizedOpenAdmin = await fetch(openAdminUrl, {
+    method: 'POST',
+    headers: { Origin: 'https://other.example' }
+  });
+  assert.equal(unauthorizedOpenAdmin.status, 403);
 });
 
 test('pairing server rejects stale snapshots', async (t) => {

@@ -53,7 +53,7 @@ function sendPage(response, status, title, message) {
   response.end(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${htmlEscape(title)}</title><body><main><h1>${htmlEscape(title)}</h1><p>${htmlEscape(message)}</p></main></body></html>`);
 }
 
-function createPairingServer({ routerIp, areaName, getSnapshot, pairDevice, allowedOrigin }) {
+function createPairingServer({ routerIp, areaName, getSnapshot, pairDevice, openRouterAdmin, allowedOrigin }) {
   const allowedOrigins = new Set(Array.isArray(allowedOrigin) ? allowedOrigin : [allowedOrigin]);
 
   function corsHeaders(origin) {
@@ -133,7 +133,9 @@ function createPairingServer({ routerIp, areaName, getSnapshot, pairDevice, allo
   return http.createServer(async (request, response) => {
     const requestUrl = new URL(request.url || '/', 'http://localhost');
     const origin = request.headers.origin;
-    const corsPath = requestUrl.pathname === '/status' || requestUrl.pathname === '/pair';
+    const corsPath = requestUrl.pathname === '/status'
+      || requestUrl.pathname === '/pair'
+      || requestUrl.pathname === '/open-admin';
     if (corsPath && request.method === 'OPTIONS') {
       if (!origin || !allowedOrigins.has(origin)) {
         return sendPage(response, 403, 'Not allowed', 'This endpoint only accepts requests from the configured visitor site.');
@@ -166,6 +168,24 @@ function createPairingServer({ routerIp, areaName, getSnapshot, pairDevice, allo
         deviceDetected,
         deviceId: deviceDetected ? matchingDevices[0].deviceId : null
       }, corsHeaders(origin));
+    }
+
+    if (requestUrl.pathname === '/open-admin') {
+      if (!origin || !allowedOrigins.has(origin)) {
+        return sendPage(response, 403, 'Not allowed', 'This endpoint only accepts requests from the configured admin site.');
+      }
+      if (request.method !== 'POST') {
+        response.writeHead(405, { ...corsHeaders(origin), Allow: 'POST, OPTIONS' });
+        return response.end();
+      }
+      try {
+        await openRouterAdmin();
+        return sendJson(response, 200, { ok: true }, corsHeaders(origin));
+      } catch (error) {
+        return sendJson(response, 503, {
+          error: error.message || 'The collector could not open its router window.'
+        }, corsHeaders(origin));
+      }
     }
 
     if (requestUrl.pathname === '/pair' && request.method === 'POST') {

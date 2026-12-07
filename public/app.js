@@ -509,6 +509,10 @@ $('#done-button').addEventListener('click', () => {
 });
 
 const routerDraftKey = 'qr-area-tracker.router-draft';
+const defaultRouterMappings = [
+  { ipAddress: '192.168.2.1', areaName: 'Area 1' },
+  { ipAddress: '192.168.3.1', areaName: 'Area 2' }
+];
 function saveRouterDraft() {
   const drafts = [...document.querySelectorAll('.router-row')].map((row) => ({
     ipAddress: row.querySelector('.router-ip').value,
@@ -551,7 +555,21 @@ $('#router-inputs').addEventListener('click', (event) => {
 });
 
 async function loadRouters() {
-  const routers = await api('/api/admin/routers'); $('#router-list').innerHTML = '';
+  const routers = await api('/api/admin/routers');
+  $('#router-list').replaceChildren();
+  if (!routers.length) {
+    const hasDraft = [...document.querySelectorAll('.router-row')].some((row) => (
+      row.querySelector('.router-ip').value.trim() || row.querySelector('.area-name').value.trim()
+    ));
+    if (!hasDraft) {
+      $('#router-inputs').replaceChildren();
+      defaultRouterMappings.forEach(addRouterRow);
+      saveRouterDraft();
+    }
+    $('#router-message').textContent = 'No router mappings are saved. Confirm these IP addresses and click Save mappings to restore them.';
+  } else if ($('#router-message').textContent.startsWith('No router mappings are saved.')) {
+    $('#router-message').textContent = '';
+  }
   routers.forEach((router) => {
     const item = document.createElement('li');
     const label = document.createElement('span');
@@ -560,22 +578,20 @@ async function loadRouters() {
     routerLink.className = 'router-admin-link';
     routerLink.href = `http://${router.ipAddress}/`;
     routerLink.textContent = router.ipAddress;
-    routerLink.title = 'Open router admin in a new Chrome window';
+    routerLink.title = 'Open this router in the collector-managed Chrome window';
     routerLink.addEventListener('click', async (event) => {
       event.preventDefault();
-      const opened = window.RouterAdmin.openRouterAdminWindow(router.ipAddress);
-      if (!opened) {
-        $('#router-message').textContent = 'Allow pop-ups for this site to open the router admin window.';
-        return;
-      }
       try {
+        const currentRouters = await api('/api/admin/routers');
+        const currentRouter = currentRouters.find((item) => item.ipAddress === router.ipAddress);
+        await window.RouterAdmin.openRouterAdminWindow(router.ipAddress, currentRouter?.pairingUrl);
         await api('/api/admin/collector/refresh', {
           method: 'POST',
           body: JSON.stringify({ routerIp: router.ipAddress })
         });
-        $('#router-message').textContent = `Router admin opened. A fresh scan for ${router.areaName} was requested; the device list will update after the collector scans it.`;
+        $('#router-message').textContent = `Collector Chrome window opened for ${router.areaName}. Sign in there if asked; the collector will scan this router and the dashboard refreshes automatically.`;
       } catch (error) {
-        $('#router-message').textContent = `Router admin opened, but the collector refresh could not be requested: ${error.message}`;
+        $('#router-message').textContent = `Could not open the collector Chrome window for ${router.areaName}: ${error.message}`;
       }
     });
     strong.append(routerLink);
