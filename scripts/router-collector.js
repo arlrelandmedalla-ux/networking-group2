@@ -8,6 +8,8 @@ const { createPairingServer, findInterfaceForRouter } = require('./router-pairin
 const localEnvPath = path.join(__dirname, '..', '.env.router-collector');
 const ipv4Pattern = /\b(?:\d{1,3}\.){3}\d{1,3}\b/;
 const macPattern = /\b(?:[a-f0-9]{2}[:-]){5}[a-f0-9]{2}\b/i;
+const MENU_ITEM_WAIT_MS = 10000;
+const MENU_ITEM_POLL_MS = 100;
 
 function getPageFrames(page) {
   return typeof page.frames === 'function' ? page.frames() : [page];
@@ -86,17 +88,23 @@ function parseConnectedRows(rows, leases, deviceIdSecret) {
 
 async function visibleText(page, text) {
   const selector = 'li, a, button, [role="button"], [role="menuitem"], tr, td, th, [role="row"], [role="cell"], div, span';
-  for (const frame of getPageFrames(page)) {
-    const matches = await frame.locator(selector)
-      .evaluateAll((elements, expected) => elements
-        .map((element, index) => ({ element, index, text: element.innerText?.trim() || '' }))
-        .filter(({ element, text }) => element.getClientRects().length > 0
-          && text.split(/\s+/).join(' ') === expected)
-        .map(({ index }) => index), text);
-    for (const index of matches) {
-      const match = frame.locator(selector).nth(index);
-      if (await match.isVisible()) return match;
+  const deadline = Date.now() + MENU_ITEM_WAIT_MS;
+  while (true) {
+    for (const frame of getPageFrames(page)) {
+      const matches = await frame.locator(selector)
+        .evaluateAll((elements, expected) => elements
+          .map((element, index) => ({ element, index, text: element.innerText?.trim() || '' }))
+          .filter(({ element, text }) => element.getClientRects().length > 0
+            && text.split(/\s+/).join(' ') === expected)
+          .map(({ index }) => index), text);
+      for (const index of matches) {
+        const match = frame.locator(selector).nth(index);
+        if (await match.isVisible()) return match;
+      }
     }
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+    await page.waitForTimeout(Math.min(MENU_ITEM_POLL_MS, remaining));
   }
   throw new Error(`Router menu item "${text}" was not found or visible.`);
 }
@@ -479,6 +487,7 @@ module.exports = {
   parseConnectedRows,
   parseDhcpRows,
   validIpv4,
+  visibleText,
   getOrCreateRouterContext,
   getOrCreateRouterPage,
   openConnectedDevicesCard,

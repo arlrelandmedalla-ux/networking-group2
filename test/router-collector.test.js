@@ -9,6 +9,7 @@ const {
   parseConnectedRows,
   parseDhcpRows,
   validIpv4,
+  visibleText,
   getOrCreateRouterPage,
   openConnectedDevicesCard,
   waitForManualLogin,
@@ -110,6 +111,31 @@ test('collector opens the router page when a persistent context has no open tabs
     'http://192.168.3.1/',
     { waitUntil: 'domcontentloaded', timeout: 45000 }
   ]]);
+});
+
+test('collector waits for router menu items that appear after navigation', async () => {
+  let menuSearches = 0;
+  let waits = 0;
+  const selector = 'li, a, button, [role="button"], [role="menuitem"], tr, td, th, [role="row"], [role="cell"], div, span';
+  const page = {
+    frames: () => [page],
+    waitForTimeout: async () => { waits += 1; },
+    locator: (actualSelector) => {
+      assert.equal(actualSelector, selector);
+      return {
+        evaluateAll: async (_callback, expected) => {
+          assert.equal(expected, 'Network');
+          menuSearches += 1;
+          return menuSearches < 3 ? [] : [0];
+        },
+        nth: () => ({ isVisible: async () => true })
+      };
+    }
+  };
+
+  assert.ok(await visibleText(page, 'Network'));
+  assert.equal(menuSearches, 3);
+  assert.equal(waits, 2);
 });
 
 test('collector removes closed browser contexts so it can relaunch them', () => {
