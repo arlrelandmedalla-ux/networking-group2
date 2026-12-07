@@ -44,7 +44,7 @@ $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
 $powerShellCommand = Join-Path $PSHOME 'powershell.exe'
 $action = New-ScheduledTaskAction `
   -Execute $powerShellCommand `
-  -Argument ('-NoProfile -ExecutionPolicy Bypass -File "{0}"' -f $runnerScript) `
+  -Argument ('-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "{0}"' -f $runnerScript) `
   -WorkingDirectory $repositoryRoot
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $identity
 $principal = New-ScheduledTaskPrincipal -UserId $identity -LogonType Interactive -RunLevel Limited
