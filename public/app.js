@@ -590,7 +590,7 @@ async function loadRouters() {
           method: 'POST',
           body: JSON.stringify({ routerIp: router.ipAddress })
         });
-        $('#router-message').textContent = `Collector Chrome window opened for ${router.areaName}. Sign in there if asked; the collector will scan this router and the dashboard refreshes automatically.`;
+        $('#router-message').textContent = `Collector Chrome window opened for ${router.areaName}. Sign in there if asked; scans continue while this window is open. Closing it stops scans for this router until you click its IP again.`;
       } catch (error) {
         $('#router-message').textContent = `Could not open the collector Chrome window for ${router.areaName}: ${error.message}`;
       }

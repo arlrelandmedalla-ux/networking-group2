@@ -2,7 +2,7 @@ $ErrorActionPreference = 'Stop'
 
 $repositoryRoot = Split-Path -Parent $PSScriptRoot
 $configPath = Join-Path $repositoryRoot '.env.router-collector'
-$runnerScript = Join-Path $PSScriptRoot 'run-router-collector-startup.ps1'
+$launcherScript = Join-Path $PSScriptRoot 'run-router-collector-startup.vbs'
 $playwrightPath = Join-Path $repositoryRoot 'node_modules\playwright-core'
 $taskName = 'QR Area Tracker Router Collector'
 
@@ -17,8 +17,8 @@ if (-not $nodeCommand) {
 if (-not (Test-Path -LiteralPath $playwrightPath -PathType Container)) {
   throw 'Project dependencies are missing. Run npm install in the repository first.'
 }
-if (-not (Test-Path -LiteralPath $runnerScript -PathType Leaf)) {
-  throw 'The router collector startup runner is missing.'
+if (-not (Test-Path -LiteralPath $launcherScript -PathType Leaf)) {
+  throw 'The hidden router collector launcher is missing.'
 }
 
 $chromePaths = @(
@@ -41,10 +41,11 @@ if (-not $secretMatch.Success -or $secretMatch.Groups[1].Value -match 'replace-w
 }
 
 $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
-$powerShellCommand = Join-Path $PSHOME 'powershell.exe'
+$windowsScriptHost = Join-Path $env:WINDIR 'System32\wscript.exe'
+$collectorScript = Join-Path $PSScriptRoot 'router-collector.js'
 $action = New-ScheduledTaskAction `
-  -Execute $powerShellCommand `
-  -Argument ('-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "{0}"' -f $runnerScript) `
+  -Execute $windowsScriptHost `
+  -Argument ('//B //NoLogo "{0}" "{1}" "{2}"' -f $launcherScript, $nodeCommand.Source, $collectorScript) `
   -WorkingDirectory $repositoryRoot
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $identity
 $principal = New-ScheduledTaskPrincipal -UserId $identity -LogonType Interactive -RunLevel Limited
@@ -67,6 +68,6 @@ Register-ScheduledTask `
   -Force | Out-Null
 
 Start-ScheduledTask -TaskName $taskName
-Write-Output 'Router collector startup is installed and has been started in the background.'
+Write-Output 'Router collector startup is installed and has been started without a PowerShell console.'
 Write-Output 'Click each saved router IP in QR Admin to open and sign in to that router in the collector-managed Chrome window.'
 Write-Output 'The collector will start automatically at your next Windows sign-in. Keep this laptop connected to the router networks.'

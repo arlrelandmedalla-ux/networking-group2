@@ -1,6 +1,7 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const util = require('node:util');
 const { chromium } = require('playwright-core');
 const { createPairingServer, findInterfaceForRouter } = require('./router-pairing');
 
@@ -242,7 +243,7 @@ function routerUrl(ipAddress) {
   return `http://${ipAddress}/`;
 }
 
-async function getOrCreateRouterContext(contexts, routerIp) {
+async function getOrCreateRouterContext(contexts, routerIp, onClose) {
   const existingContext = contexts.get(routerIp);
   if (existingContext) return existingContext;
 
@@ -252,7 +253,7 @@ async function getOrCreateRouterContext(contexts, routerIp) {
     channel: 'chrome',
     headless: false
   });
-  return rememberRouterContext(contexts, routerIp, context);
+  return rememberRouterContext(contexts, routerIp, context, onClose);
 }
 
 async function getOrCreateRouterPage(context, routerIp) {
@@ -263,12 +264,31 @@ async function getOrCreateRouterPage(context, routerIp) {
   return page;
 }
 
-function rememberRouterContext(contexts, routerIp, context) {
+function rememberRouterContext(contexts, routerIp, context, onClose) {
   contexts.set(routerIp, context);
   context.once('close', () => {
-    if (contexts.get(routerIp) === context) contexts.delete(routerIp);
+    if (contexts.get(routerIp) !== context) return;
+    contexts.delete(routerIp);
+    if (onClose) onClose();
   });
   return context;
+}
+
+function configureFileLogging() {
+  const logPath = path.join(__dirname, '..', 'router-collector-task.log');
+  fs.appendFileSync(logPath, `\r\n=== Collector started: ${new Date().toISOString()} ===\r\n`, 'utf8');
+  for (const method of ['log', 'error']) {
+    const original = console[method].bind(console);
+    console[method] = (...args) => {
+      const message = util.format(...args);
+      fs.appendFileSync(
+        logPath,
+        `${new Date().toISOString()} ${method.toUpperCase()} ${message}\r\n`,
+        'utf8'
+      );
+      original(...args);
+    };
+  }
 }
 
 async function main() {
@@ -351,7 +371,11 @@ async function main() {
             getSnapshot: () => pairingSnapshots.get(router.ipAddress),
             openRouterAdmin: async () => {
               activatedRouters.add(router.ipAddress);
-              const context = await getOrCreateRouterContext(contexts, router.ipAddress);
+              const context = await getOrCreateRouterContext(
+                contexts,
+                router.ipAddress,
+                () => activatedRouters.delete(router.ipAddress)
+              );
               const page = await getOrCreateRouterPage(context, router.ipAddress);
               await page.bringToFront();
             },
@@ -398,7 +422,11 @@ async function main() {
         const refreshRequested = refreshRequestId
           && processedRefreshRequests.get(router.ipAddress) !== refreshRequestId;
         try {
-          const context = await getOrCreateRouterContext(contexts, router.ipAddress);
+          const context = await getOrCreateRouterContext(
+            contexts,
+            router.ipAddress,
+            () => activatedRouters.delete(router.ipAddress)
+          );
           const page = await getOrCreateRouterPage(context, router.ipAddress);
           const devices = await collectRouterDevices(page, router.ipAddress);
           const result = await requestJson(baseUrl, secret, '/api/collector/snapshot', {
@@ -434,6 +462,7 @@ async function main() {
 }
 
 if (require.main === module) {
+  configureFileLogging();
   main().catch((error) => {
     console.error(error.message);
     process.exitCode = 1;

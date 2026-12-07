@@ -123,13 +123,16 @@ test('collector removes closed browser contexts so it can relaunch them', () => 
   });
   const oldContext = createContext();
   const currentContext = createContext();
+  const activatedRouters = new Set(['192.168.2.1']);
 
-  rememberRouterContext(contexts, '192.168.2.1', oldContext);
-  rememberRouterContext(contexts, '192.168.2.1', currentContext);
+  rememberRouterContext(contexts, '192.168.2.1', oldContext, () => activatedRouters.delete('192.168.2.1'));
+  rememberRouterContext(contexts, '192.168.2.1', currentContext, () => activatedRouters.delete('192.168.2.1'));
   closeHandlers[0]();
   assert.equal(contexts.get('192.168.2.1'), currentContext);
+  assert.equal(activatedRouters.has('192.168.2.1'), true);
   closeHandlers[1]();
   assert.equal(contexts.has('192.168.2.1'), false);
+  assert.equal(activatedRouters.has('192.168.2.1'), false);
 });
 
 test('collector retries transient API failures but not configuration or authentication errors', () => {

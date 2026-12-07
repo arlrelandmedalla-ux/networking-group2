@@ -6,6 +6,7 @@ node_modules/
 .env.router-collector
 .router-collector-data/
 router-collector.log
+router-collector-task.log
 tracker.db
 tracker.db-shm
 tracker.db-wal
