@@ -77,13 +77,14 @@
           <aside class="admin-sidebar">
             <p class="sidebar-title">Admin</p>
             <button class="side-nav active" data-panel="home-panel">⌂ <span>Home</span></button>
+            <button class="side-nav" data-panel="tracking-panel">◷ <span>Tracking</span></button>
             <button class="side-nav" data-panel="scanner-panel">▣ <span>Scanner</span></button>
             <button class="side-nav" data-panel="records-panel">▤ <span>Records</span></button>
             <button id="logout-button" class="side-nav sign-out">↪ <span>Sign out</span></button>
           </aside>
           <div class="admin-content">
             <section id="home-panel" class="admin-panel">
-              <div class="dashboard-heading"><div><p class="eyebrow">Daily overview</p><h2>Home</h2></div><span id="last-updated" class="muted"></span></div>
+              <div class="dashboard-heading"><div><p class="eyebrow">Daily overview</p><h2>Home</h2></div></div>
               <div class="card">
                 <h3>Router LAN IP and Area Mapping</h3>
                 <p class="muted">Ilagay ang admin/LAN IP ng bawat Mercusys router, hindi IP ng visitor o WAN IP. I-click ang naka-save na router IP para ipakita ang Chrome window ng collector; mag-login doon kung hihingin. Pagkatapos, ini-scan ng collector ang router at kusang nagre-refresh ang tracker. Halimbawa: 192.168.2.1 = Area 1; 192.168.3.1 = Area 2.</p>
@@ -93,6 +94,9 @@
                 </form>
                 <ul id="router-list" class="mapping-list"></ul><p id="router-message" class="message" role="status"></p>
               </div>
+            </section>
+            <section id="tracking-panel" class="admin-panel hidden">
+              <div class="dashboard-heading"><div><p class="eyebrow">Live overview</p><h2>Tracking</h2></div><span id="last-updated" class="muted"></span></div>
               <div class="card">
                 <div class="table-heading">
                   <div><h3>Connected-device tracking</h3><p class="muted">Sa Windows laptop na nakakonekta sa mga router, i-set up nang isang beses ang collector para awtomatiko itong tumakbo sa pag-sign in; hindi kailangang patakbuhin ang <code>npm run dev</code>. Panatilihing bukas ang laptop at router networks. Awtomatikong nagre-refresh ang list kada 10 segundo; bagong device muna. I-pair ang phone nang isang beses sa visitor QR page; awtomatikong ili-link ang susunod na router kapag na-detect ang device.</p></div>
