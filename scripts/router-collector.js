@@ -234,6 +234,14 @@ async function getOrCreateRouterPage(context, routerIp) {
   return page;
 }
 
+function rememberRouterContext(contexts, routerIp, context) {
+  contexts.set(routerIp, context);
+  context.once('close', () => {
+    if (contexts.get(routerIp) === context) contexts.delete(routerIp);
+  });
+  return context;
+}
+
 async function main() {
   loadLocalConfig();
   const appUrl = String(process.env.COLLECTOR_APP_URL || '').trim();
@@ -369,7 +377,7 @@ async function main() {
               channel: 'chrome',
               headless: false
             });
-            contexts.set(router.ipAddress, context);
+            rememberRouterContext(contexts, router.ipAddress, context);
           }
           const page = await getOrCreateRouterPage(context, router.ipAddress);
           if (focusRequestedRouters.delete(router.ipAddress)) await page.bringToFront();
@@ -421,5 +429,6 @@ module.exports = {
   validIpv4,
   getOrCreateRouterPage,
   openConnectedDevicesCard,
-  waitForManualLogin
+  waitForManualLogin,
+  rememberRouterContext
 };

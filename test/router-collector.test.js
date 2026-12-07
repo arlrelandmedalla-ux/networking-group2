@@ -8,7 +8,8 @@ const {
   validIpv4,
   getOrCreateRouterPage,
   openConnectedDevicesCard,
-  waitForManualLogin
+  waitForManualLogin,
+  rememberRouterContext
 } = require('../scripts/router-collector');
 
 test('collector skips the Basic menu when the connected devices card is already shown', async () => {
@@ -106,6 +107,26 @@ test('collector opens the router page when a persistent context has no open tabs
     'http://192.168.3.1/',
     { waitUntil: 'domcontentloaded', timeout: 45000 }
   ]]);
+});
+
+test('collector removes closed browser contexts so it can relaunch them', () => {
+  const contexts = new Map();
+  const closeHandlers = [];
+  const createContext = () => ({
+    once: (event, handler) => {
+      assert.equal(event, 'close');
+      closeHandlers.push(handler);
+    }
+  });
+  const oldContext = createContext();
+  const currentContext = createContext();
+
+  rememberRouterContext(contexts, '192.168.2.1', oldContext);
+  rememberRouterContext(contexts, '192.168.2.1', currentContext);
+  closeHandlers[0]();
+  assert.equal(contexts.get('192.168.2.1'), currentContext);
+  closeHandlers[1]();
+  assert.equal(contexts.has('192.168.2.1'), false);
 });
 
 test('collector retries transient API failures but not configuration or authentication errors', () => {
