@@ -222,8 +222,29 @@ function prioritizeRefreshRequests(routers, processedRefreshRequests) {
   });
 }
 
+function getRoutersToScan(routers, routersWithoutLocalInterface, activatedRouters, processedRefreshRequests) {
+  const eligibleRouters = routers.filter((router) => (
+    !routersWithoutLocalInterface.has(router.ipAddress)
+    && activatedRouters.has(router.ipAddress)
+  ));
+  return prioritizeRefreshRequests(eligibleRouters, processedRefreshRequests);
+}
+
 function routerUrl(ipAddress) {
   return `http://${ipAddress}/`;
+}
+
+async function getOrCreateRouterContext(contexts, routerIp) {
+  const existingContext = contexts.get(routerIp);
+  if (existingContext) return existingContext;
+
+  const profileDir = path.join(__dirname, '..', '.router-collector-data', routerIp.replace(/[^0-9.]/g, '-'));
+  fs.mkdirSync(profileDir, { recursive: true });
+  const context = await chromium.launchPersistentContext(profileDir, {
+    channel: 'chrome',
+    headless: false
+  });
+  return rememberRouterContext(contexts, routerIp, context);
 }
 
 async function getOrCreateRouterPage(context, routerIp) {
@@ -260,13 +281,13 @@ async function main() {
   const pairingSnapshots = new Map();
   const pairingServers = new Map();
   const processedRefreshRequests = new Map();
-  const focusRequestedRouters = new Set();
+  const activatedRouters = new Set();
   let stopping = false;
   process.once('SIGINT', () => { stopping = true; });
   process.once('SIGTERM', () => { stopping = true; });
 
   try {
-    console.log('Router collector is running. Keep this terminal and the Chrome window open.');
+    console.log('Router collector is running in the background. Click a saved router IP in QR Admin to open and sign in to that router.');
     while (!stopping) {
       let routers;
       try {
@@ -285,7 +306,7 @@ async function main() {
           await context.close();
           contexts.delete(ipAddress);
           processedRefreshRequests.delete(ipAddress);
-          focusRequestedRouters.delete(ipAddress);
+          activatedRouters.delete(ipAddress);
         }
       }
       for (const [ipAddress, pairing] of pairingServers) {
@@ -320,12 +341,9 @@ async function main() {
             allowedOrigin: new URL(baseUrl).origin,
             getSnapshot: () => pairingSnapshots.get(router.ipAddress),
             openRouterAdmin: async () => {
-              const context = contexts.get(router.ipAddress);
-              const page = context?.pages()[0];
-              if (!page) {
-                focusRequestedRouters.add(router.ipAddress);
-                return;
-              }
+              activatedRouters.add(router.ipAddress);
+              const context = await getOrCreateRouterContext(contexts, router.ipAddress);
+              const page = await getOrCreateRouterPage(context, router.ipAddress);
               await page.bringToFront();
             },
             pairDevice: ({ token, deviceId, routerIp }) => requestJson(baseUrl, secret, '/api/collector/pair', {
@@ -360,8 +378,10 @@ async function main() {
         continue;
       }
 
-      const routersToScan = prioritizeRefreshRequests(
-        routers.filter((router) => !routersWithoutLocalInterface.has(router.ipAddress)),
+      const routersToScan = getRoutersToScan(
+        routers,
+        routersWithoutLocalInterface,
+        activatedRouters,
         processedRefreshRequests
       );
       for (const router of routersToScan) {
@@ -369,18 +389,8 @@ async function main() {
         const refreshRequested = refreshRequestId
           && processedRefreshRequests.get(router.ipAddress) !== refreshRequestId;
         try {
-          let context = contexts.get(router.ipAddress);
-          if (!context) {
-            const profileDir = path.join(__dirname, '..', '.router-collector-data', router.ipAddress.replace(/[^0-9.]/g, '-'));
-            fs.mkdirSync(profileDir, { recursive: true });
-            context = await chromium.launchPersistentContext(profileDir, {
-              channel: 'chrome',
-              headless: false
-            });
-            rememberRouterContext(contexts, router.ipAddress, context);
-          }
+          const context = await getOrCreateRouterContext(contexts, router.ipAddress);
           const page = await getOrCreateRouterPage(context, router.ipAddress);
-          if (focusRequestedRouters.delete(router.ipAddress)) await page.bringToFront();
           const devices = await collectRouterDevices(page, router.ipAddress);
           const result = await requestJson(baseUrl, secret, '/api/collector/snapshot', {
             method: 'POST',
@@ -424,9 +434,11 @@ module.exports = {
   normalizeMac,
   isTransientRequestError,
   prioritizeRefreshRequests,
+  getRoutersToScan,
   parseConnectedRows,
   parseDhcpRows,
   validIpv4,
+  getOrCreateRouterContext,
   getOrCreateRouterPage,
   openConnectedDevicesCard,
   waitForManualLogin,

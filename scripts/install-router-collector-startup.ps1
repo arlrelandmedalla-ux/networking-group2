@@ -67,5 +67,6 @@ Register-ScheduledTask `
   -Force | Out-Null
 
 Start-ScheduledTask -TaskName $taskName
-Write-Output 'Router collector startup is installed and has been started. Sign in to the router pages if Chrome asks.'
+Write-Output 'Router collector startup is installed and has been started in the background.'
+Write-Output 'Click each saved router IP in QR Admin to open and sign in to that router in the collector-managed Chrome window.'
 Write-Output 'The collector will start automatically at your next Windows sign-in. Keep this laptop connected to the router networks.'

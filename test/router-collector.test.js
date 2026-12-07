@@ -3,6 +3,7 @@ const test = require('node:test');
 const {
   isTransientRequestError,
   prioritizeRefreshRequests,
+  getRoutersToScan,
   parseConnectedRows,
   parseDhcpRows,
   validIpv4,
@@ -149,6 +150,23 @@ test('collector prioritizes each newly requested router refresh once', () => {
   assert.deepEqual(
     prioritizeRefreshRequests(routers, new Map([['192.168.3.1', 'refresh-2']])).map((router) => router.ipAddress),
     ['192.168.2.1', '192.168.3.1']
+  );
+});
+
+test('collector scans only routers opened from the admin IP links', () => {
+  const routers = [
+    { ipAddress: '192.168.2.1' },
+    { ipAddress: '192.168.3.1' }
+  ];
+
+  assert.deepEqual(getRoutersToScan(routers, new Set(), new Set(), new Map()), []);
+  assert.deepEqual(
+    getRoutersToScan(routers, new Set(), new Set(['192.168.3.1']), new Map()),
+    [{ ipAddress: '192.168.3.1' }]
+  );
+  assert.deepEqual(
+    getRoutersToScan(routers, new Set(['192.168.3.1']), new Set(['192.168.3.1']), new Map()),
+    []
   );
 });
 
