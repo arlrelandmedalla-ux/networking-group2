@@ -1,5 +1,8 @@
 const $ = (selector) => document.querySelector(selector);
 const visitorSessionStore = window.VisitorSessionStore.createVisitorSessionStore();
+const visitorClientIdKey = 'qr-area-tracker.client-id';
+let visitorClientId = '';
+let visitorClientIdError = '';
 let visitorEmail = '';
 let visitorToken = '';
 let visitorRegistration = null;
@@ -26,6 +29,24 @@ const MAX_VISIBLE_COLLECTOR_DEVICES = 3;
 let showAllCollectorDevices = false;
 let knownCollectorDeviceIds = new Set();
 let activeUsersInFlight = false;
+let sessionClaimedToday = false;
+
+try {
+  visitorClientId = localStorage.getItem(visitorClientIdKey) || '';
+  if (!/^[a-f0-9]{64}$/.test(visitorClientId)) {
+    const bytes = new Uint8Array(32);
+    window.crypto.getRandomValues(bytes);
+    visitorClientId = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+    localStorage.setItem(visitorClientIdKey, visitorClientId);
+  }
+} catch (error) {
+  visitorClientId = '';
+  visitorClientIdError = error.message;
+}
+
+function visitorClientIdMessage() {
+  return `Could not remember this browser for today: ${visitorClientIdError || 'site storage is unavailable'}. Enable site storage and retry.`;
+}
 
 async function api(url, options = {}) {
   const response = await fetch(url, { cache: 'no-store', headers: { 'Content-Type': 'application/json' }, ...options });
@@ -36,6 +57,7 @@ async function api(url, options = {}) {
   if (!response.ok) {
     const error = new Error(data?.error || 'Request failed.');
     error.status = response.status;
+    error.code = data?.code;
     throw error;
   }
   return data;
@@ -137,15 +159,26 @@ function stopVisitorHeartbeat() {
 async function sendVisitorHeartbeat() {
   const token = visitorToken;
   if (!token || visitorHeartbeatInFlight) return;
+  if (!visitorClientId) {
+    $('#user-message').textContent = visitorClientIdMessage();
+    return;
+  }
   visitorHeartbeatInFlight = true;
   try {
-    await api('/api/visitor/heartbeat', { method: 'POST', body: JSON.stringify({ token }) });
+    await api('/api/visitor/heartbeat', {
+      method: 'POST',
+      body: JSON.stringify({ token, clientId: visitorClientId })
+    });
     if (visitorToken === token && $('#user-message').textContent === 'Could not update your network location. Check your connection.') {
       $('#user-message').textContent = '';
     }
   } catch (error) {
     if (error.status === 404 || error.status === 410) {
       expireDailyQr(error.message);
+    } else if (error.code === 'VISITOR_SESSION_ACTIVE') {
+      rejectVisitorSession(error.message);
+    } else if (error.status === 409) {
+      $('#user-message').textContent = error.message;
     } else {
       $('#user-message').textContent = 'Could not update your network location. Check your connection.';
     }
@@ -186,7 +219,7 @@ $('#email-form').addEventListener('submit', async (event) => {
   try {
     const result = await api('/api/access', {
       method: 'POST',
-      body: JSON.stringify({ email }),
+      body: JSON.stringify({ email, clientId: visitorClientId }),
       signal: controller.signal
     });
     visitorEmail = email;
@@ -241,9 +274,15 @@ $('#toggle-password').addEventListener('click', () => {
 $('#register-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   try {
-    const result = await api('/api/register', { method: 'POST', body: JSON.stringify({ name: $('#name').value, email: visitorEmail }) });
+    const result = await api('/api/register', {
+      method: 'POST',
+      body: JSON.stringify({ name: $('#name').value, email: visitorEmail, clientId: visitorClientId })
+    });
     showQrResult(result);
-  } catch (error) { $('#user-message').textContent = error.message; }
+  } catch (error) {
+    if (error.code === 'VISITOR_SESSION_ACTIVE') rejectVisitorSession(error.message);
+    else $('#user-message').textContent = error.message;
+  }
 });
 
 $('#name').addEventListener('input', () => {
@@ -283,9 +322,14 @@ async function loadPairingLinks(token) {
   const linksContainer = $('#pairing-links');
   const message = $('#pairing-message');
   try {
+    if (!visitorClientId) {
+      message.textContent = visitorClientIdMessage();
+      section.classList.remove('hidden');
+      return;
+    }
     const result = await api('/api/visitor/pairing-links', {
       method: 'POST',
-      body: JSON.stringify({ token })
+      body: JSON.stringify({ token, clientId: visitorClientId })
     });
     if (visitorToken !== token) return;
     linksContainer.replaceChildren();
@@ -293,6 +337,7 @@ async function loadPairingLinks(token) {
     if (!result.enabled) {
       pairingLinks = [];
       configuredRouterNames = [];
+      sessionClaimedToday = false;
       section.classList.add('hidden');
       return;
     }
@@ -301,13 +346,14 @@ async function loadPairingLinks(token) {
     configuredRouterNames = Array.isArray(result.areas)
       ? result.areas.filter((areaName) => typeof areaName === 'string')
       : [];
-    if (Array.isArray(result.pairedDeviceIds)
-      && actionVersion === pairingActionVersion
-      && !pairingActionInFlight) {
-      pairedDeviceIds = new Set(result.pairedDeviceIds.filter((deviceId) => (
-        typeof deviceId === 'string' && /^[a-f0-9]{64}$/.test(deviceId)
-      )));
-      saveVisitorSession();
+    if (actionVersion === pairingActionVersion && !pairingActionInFlight) {
+      sessionClaimedToday = result.sessionClaimedToday === true;
+      if (Array.isArray(result.pairedDeviceIds)) {
+        pairedDeviceIds = new Set(result.pairedDeviceIds.filter((deviceId) => (
+          typeof deviceId === 'string' && /^[a-f0-9]{64}$/.test(deviceId)
+        )));
+        saveVisitorSession();
+      }
     }
     if (!pairingLinks.length) {
       linksContainer.replaceChildren();
@@ -317,6 +363,10 @@ async function loadPairingLinks(token) {
     await updateCurrentPairingLink(token);
   } catch (error) {
     if (visitorToken !== token) return;
+    if (error.code === 'VISITOR_SESSION_ACTIVE') {
+      rejectVisitorSession(error.message);
+      return;
+    }
     pairingLinks = [];
     linksContainer.replaceChildren();
     section.classList.remove('hidden');
@@ -330,7 +380,7 @@ function routerConnectionMessage() {
   const routerNames = configuredRouterNames.length
     ? `${configuredRouterNames.slice(0, -1).join(', ')}${configuredRouterNames.length > 1 ? ' or ' : ''}${configuredRouterNames[configuredRouterNames.length - 1]} Wi-Fi`
     : 'a Wi-Fi configured by the admin';
-  return `Connect this phone to ${routerNames}, then return to this page. The pairing option appears after the router detects it.`;
+  return `Connect this phone to ${routerNames}, then return to this page. Tracking starts after the router detects it.`;
 }
 
 async function updateCurrentPairingLink(token, userInitiated = false) {
@@ -366,7 +416,11 @@ async function updateCurrentPairingLink(token, userInitiated = false) {
       }
     }));
     if (visitorToken !== token) return;
-    const action = window.VisitorPairing.getPairingAction(checks, pairedDeviceIds);
+    const action = window.VisitorPairing.getPairingAction(
+      checks,
+      pairedDeviceIds,
+      sessionClaimedToday
+    );
     const currentLink = action.link
       || checks.find((item) => item?.snapshotFresh)
       || checks.find(Boolean);
@@ -395,13 +449,6 @@ async function updateCurrentPairingLink(token, userInitiated = false) {
       await pairCurrentDevice(token, currentLink, true);
       return;
     }
-    message.textContent = '';
-    const button = document.createElement('button');
-    button.className = 'secondary pairing-link';
-    button.type = 'button';
-    button.textContent = 'Pair this device';
-    button.addEventListener('click', () => pairCurrentDevice(token, currentLink));
-    linksContainer.append(button);
   } finally {
     pairingDetectionInFlight = false;
   }
@@ -409,41 +456,47 @@ async function updateCurrentPairingLink(token, userInitiated = false) {
 
 async function pairCurrentDevice(token, currentLink, automatic = false) {
   if (pairingActionInFlight || visitorToken !== token) return;
+  if (!visitorClientId) {
+    $('#pairing-message').textContent = visitorClientIdMessage();
+    return;
+  }
   pairingActionInFlight = true;
   const linksContainer = $('#pairing-links');
   const message = $('#pairing-message');
   linksContainer.replaceChildren();
   message.textContent = automatic
-    ? `Automatically pairing this device on ${currentLink.areaName}...`
+    ? `Automatically connecting this device on ${currentLink.areaName}...`
     : `Pairing this device on ${currentLink.areaName}...`;
   let pairedSuccessfully = false;
   try {
-    const response = await fetch(`${currentLink.pairingUrl}/pair?token=${encodeURIComponent(token)}`, {
+    const result = await api('/api/visitor/pair', {
       method: 'POST',
-      cache: 'no-store',
-      credentials: 'omit'
+      body: JSON.stringify({
+        token,
+        clientId: visitorClientId,
+        deviceId: currentLink.deviceId,
+        routerIp: currentLink.routerIp
+      })
     });
-    let result;
-    try {
-      result = await response.json();
-    } catch (error) {
-      throw new Error(`Could not read the pairing response: ${error.message}`);
-    }
-    if (!result || typeof result !== 'object') throw new Error('The pairing server returned an invalid response.');
-    if (!response.ok) throw new Error(result.error || `Pairing failed with status ${response.status}.`);
     if (visitorToken !== token) return;
     if (result.areaName !== currentLink.areaName || result.deviceId !== currentLink.deviceId) {
       throw new Error('The router device changed during pairing. Keep this page open while it detects the phone again.');
     }
-    pairedDeviceIds.add(result.deviceId);
+    if (!sessionClaimedToday) pairedDeviceIds = new Set([result.deviceId]);
+    else pairedDeviceIds.add(result.deviceId);
+    sessionClaimedToday = true;
     pairingActionVersion += 1;
     const sessionError = saveVisitorSession(visitorRegistration, $('#name').value);
     message.textContent = automatic
-      ? `Automatically paired on ${currentLink.areaName}.${sessionError ? ` ${sessionError}` : ''}`
+      ? `Automatically connected on ${currentLink.areaName}.${sessionError ? ` ${sessionError}` : ''}`
       : `Paired on ${currentLink.areaName}. New routers will be linked automatically while this QR page is open.${sessionError ? ` ${sessionError}` : ''}`;
     pairedSuccessfully = true;
   } catch (error) {
     if (visitorToken === token) {
+      if (error.code === 'VISITOR_SESSION_ACTIVE') {
+        rejectVisitorSession(error.message);
+        return;
+      }
       const action = automatic ? 'Could not automatically pair' : 'Could not pair';
       message.textContent = `${action} on ${currentLink.areaName}: ${error.message}`;
     }
@@ -468,10 +521,25 @@ function clearQrDisplay() {
   pairingLinksTimer = undefined;
   pairingDetectionTimer = undefined;
   pairingLinks = [];
+  sessionClaimedToday = false;
   $('#qr-image').removeAttribute('src');
   $('#download-qr').href = '#';
   $('#download-qr').removeAttribute('download');
   $('#qr-caption').textContent = '';
+}
+
+function rejectVisitorSession(message) {
+  clearTimeout(dailyExpiryTimer);
+  stopVisitorHeartbeat();
+  visitorToken = '';
+  const clearError = clearVisitorSession();
+  clearQrDisplay();
+  $('#registration-card').classList.add('hidden');
+  $('#welcome-card').classList.remove('hidden');
+  $('#email').value = visitorEmail || $('#email').value;
+  $('#name').value = '';
+  $('#email-message').textContent = `${message}${clearError ? ` ${clearError}` : ''}`;
+  visitorEmail = '';
 }
 
 function expireDailyQr(message = 'Your QR code expired at midnight. Re-enter your email to generate today’s QR code.') {

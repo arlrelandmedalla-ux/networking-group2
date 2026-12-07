@@ -126,10 +126,33 @@ test('authenticated router snapshots update a visitor area without visitor heart
   });
   assert.equal(invalidPairingUrl.response.status, 400);
 
+  const clientId = 'c'.repeat(64);
+  const otherClientId = 'd'.repeat(64);
+  const visitorAccess = await api('/api/access', {
+    method: 'POST',
+    body: { email: 'visitor@example.com', clientId }
+  });
+  assert.equal(visitorAccess.response.status, 200);
+  assert.deepEqual(visitorAccess.data, { requiresPassword: false });
+
   const registration = await api('/api/register', {
     method: 'POST',
-    body: { name: 'Tracked Visitor', email: 'visitor@example.com' }
+    body: { name: 'Tracked Visitor', email: 'visitor@example.com', clientId }
   });
+  const blockedVisitorAccess = await api('/api/access', {
+    method: 'POST',
+    body: { email: 'visitor@example.com', clientId: otherClientId }
+  });
+  assert.equal(blockedVisitorAccess.response.status, 409);
+  assert.equal(blockedVisitorAccess.data.code, 'VISITOR_SESSION_ACTIVE');
+  assert.match(blockedVisitorAccess.data.error, /Please try another account after midnight/);
+  const blockedDuplicateRegistration = await api('/api/register', {
+    method: 'POST',
+    body: { name: 'Another Visitor', email: 'visitor@example.com', clientId: otherClientId }
+  });
+  assert.equal(blockedDuplicateRegistration.response.status, 409);
+  assert.equal(blockedDuplicateRegistration.data.code, 'VISITOR_SESSION_ACTIVE');
+
   const pairingUpdate = await api('/api/collector/pairing-urls', {
     method: 'POST',
     secret: collectorSecret,
@@ -138,12 +161,14 @@ test('authenticated router snapshots update a visitor area without visitor heart
   assert.equal(pairingUpdate.response.status, 200);
   const pairingLinks = await api('/api/visitor/pairing-links', {
     method: 'POST',
-    body: { token: registration.data.token }
+    body: { token: registration.data.token, clientId }
   });
   assert.equal(pairingLinks.response.status, 200);
   assert.deepEqual(pairingLinks.data.areas, ['Area 1']);
   assert.deepEqual(pairingLinks.data.pairedDeviceIds, []);
+  assert.equal(pairingLinks.data.sessionClaimedToday, true);
   assert.deepEqual(pairingLinks.data.links, [{
+    routerIp: '192.168.2.1',
     areaName: 'Area 1',
     pairingUrl: 'http://192.168.2.100:3180'
   }]);
@@ -173,26 +198,28 @@ test('authenticated router snapshots update a visitor area without visitor heart
   assert.equal(snapshot.response.status, 200);
   assert.equal(snapshot.data.areaName, 'Area 1');
 
-  const pairing = await api('/api/collector/pair', {
+  const pairing = await api('/api/visitor/pair', {
     method: 'POST',
-    secret: collectorSecret,
     body: {
       token: registration.data.token,
       routerIp: '192.168.2.1',
-      deviceId: device.deviceId
+      deviceId: device.deviceId,
+      clientId
     }
   });
   assert.equal(pairing.response.status, 200);
   assert.equal(pairing.data.ok, true);
+  assert.equal(pairing.data.areaName, 'Area 1');
   const pairedLinkState = await api('/api/visitor/pairing-links', {
     method: 'POST',
-    body: { token: registration.data.token }
+    body: { token: registration.data.token, clientId }
   });
   assert.deepEqual(pairedLinkState.data.pairedDeviceIds, [device.deviceId]);
+  assert.equal(pairedLinkState.data.sessionClaimedToday, true);
 
   const heartbeat = await api('/api/visitor/heartbeat', {
     method: 'POST',
-    body: { token: registration.data.token },
+    body: { token: registration.data.token, clientId },
     ip: '203.0.113.8'
   });
   assert.equal(heartbeat.response.status, 200);
@@ -244,7 +271,7 @@ test('authenticated router snapshots update a visitor area without visitor heart
   assert.equal(secondPairingUrl.response.status, 200);
   const secondPairingLinks = await api('/api/visitor/pairing-links', {
     method: 'POST',
-    body: { token: registration.data.token }
+    body: { token: registration.data.token, clientId }
   });
   assert.equal(secondPairingLinks.data.links.length, 2);
   assert.deepEqual(secondPairingLinks.data.areas, ['Area 1', 'Area 2']);
@@ -276,21 +303,60 @@ test('authenticated router snapshots update a visitor area without visitor heart
     body: { routerIp: '192.168.3.1', devices: [secondDevice] }
   });
   assert.equal(secondSnapshot.response.status, 200);
-  const secondPairing = await api('/api/collector/pair', {
+  const secondPairing = await api('/api/visitor/pair', {
     method: 'POST',
-    secret: collectorSecret,
     body: {
       token: registration.data.token,
       routerIp: '192.168.3.1',
-      deviceId: secondDevice.deviceId
+      deviceId: secondDevice.deviceId,
+      clientId
     }
   });
   assert.equal(secondPairing.response.status, 200);
   const bothDevicesPaired = await api('/api/visitor/pairing-links', {
     method: 'POST',
-    body: { token: registration.data.token }
+    body: { token: registration.data.token, clientId }
   });
   assert.deepEqual(bothDevicesPaired.data.pairedDeviceIds.sort(), [device.deviceId, secondDevice.deviceId].sort());
+
+  const otherClientLinks = await api('/api/visitor/pairing-links', {
+    method: 'POST',
+    body: { token: registration.data.token, clientId: otherClientId }
+  });
+  assert.equal(otherClientLinks.response.status, 409);
+  assert.equal(otherClientLinks.data.code, 'VISITOR_SESSION_ACTIVE');
+  const blockedHeartbeat = await api('/api/visitor/heartbeat', {
+    method: 'POST',
+    body: { token: registration.data.token, clientId: otherClientId }
+  });
+  assert.equal(blockedHeartbeat.response.status, 409);
+  assert.equal(blockedHeartbeat.data.code, 'VISITOR_SESSION_ACTIVE');
+
+  const blockedPairing = await api('/api/visitor/pair', {
+    method: 'POST',
+    body: {
+      token: registration.data.token,
+      routerIp: '192.168.3.1',
+      deviceId: secondDevice.deviceId,
+      clientId: otherClientId,
+      transferSession: true
+    }
+  });
+  assert.equal(blockedPairing.response.status, 409);
+  assert.equal(blockedPairing.data.code, 'VISITOR_SESSION_ACTIVE');
+  const stillActiveLinks = await api('/api/visitor/pairing-links', {
+    method: 'POST',
+    body: { token: registration.data.token, clientId }
+  });
+  assert.equal(stillActiveLinks.response.status, 200);
+  assert.equal(stillActiveLinks.data.sessionClaimedToday, true);
+  assert.deepEqual(stillActiveLinks.data.pairedDeviceIds.sort(), [device.deviceId, secondDevice.deviceId].sort());
+  const activeClientHeartbeat = await api('/api/visitor/heartbeat', {
+    method: 'POST',
+    body: { token: registration.data.token, clientId }
+  });
+  assert.equal(activeClientHeartbeat.response.status, 200);
+
   const moved = await api('/api/admin/active-users', { cookie });
   assert.equal(moved.data[0].currentArea, 'Area 2');
   assert.equal(moved.data[0].currentIp, '192.168.3.102');

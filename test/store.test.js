@@ -125,7 +125,8 @@ test('router snapshots update linked visitor areas without browser heartbeats', 
   });
   const visit = await store.toggleVisit(registration.user.qr_token, dailyKey);
   await store.saveRouterSnapshot('192.168.2.1', [device], dailyKey);
-  await store.bindDeviceToVisitor(device.deviceId, 'linked@example.com');
+  await store.claimVisitorSession('linked@example.com', dailyKey, 'a'.repeat(64));
+  await store.bindDeviceToVisitor(device.deviceId, 'linked@example.com', dailyKey, null, 'a'.repeat(64));
 
   const active = await store.listActiveUsers(dailyKey);
   assert.equal(active.length, 1);
@@ -142,7 +143,14 @@ test('router snapshots update linked visitor areas without browser heartbeats', 
     ip: null
   });
   const secondVisit = await store.toggleVisit(secondRegistration.user.qr_token, dailyKey);
-  await store.bindDeviceToVisitor(device.deviceId, 'second@example.com', '192.168.2.1');
+  await store.claimVisitorSession('second@example.com', dailyKey, 'b'.repeat(64));
+  await store.bindDeviceToVisitor(
+    device.deviceId,
+    'second@example.com',
+    dailyKey,
+    '192.168.2.1',
+    'b'.repeat(64)
+  );
   await store.saveRouterSnapshot('192.168.2.1', [{ ...device, ipAddress: '192.168.2.103' }], dailyKey);
   const visitors = await store.listActiveUsers(dailyKey);
   assert.equal(visitors.find((user) => user.id === secondRegistration.user.id).currentIp, '192.168.2.103');
@@ -153,4 +161,52 @@ test('router snapshots update linked visitor areas without browser heartbeats', 
   );
   assert.equal(await store.deleteVisit(visit.visitId), true);
   assert.equal(await store.deleteVisit(secondVisit.visitId), true);
+});
+
+test('visitor account lock blocks other browsers until midnight', async (t) => {
+  const database = initializeSqlite(':memory:');
+  t.after(() => database.close());
+  const store = createSqliteStore(database);
+  const today = '2026-12-08';
+  const tomorrow = '2026-12-09';
+  const firstDevice = {
+    deviceId: 'a'.repeat(64),
+    deviceSuffix: '0001',
+    deviceName: 'First phone',
+    ipAddress: '192.168.2.102',
+    connectionType: 'Wireless'
+  };
+  const secondDevice = {
+    deviceId: 'b'.repeat(64),
+    deviceSuffix: '0002',
+    deviceName: 'Second phone',
+    ipAddress: '192.168.2.103',
+    connectionType: 'Wireless'
+  };
+  await store.addRouter('192.168.2.1', 'Area 1');
+  await store.saveRouterSnapshot('192.168.2.1', [firstDevice, secondDevice], today);
+
+  await store.claimVisitorSession('visitor@example.com', today, 'c'.repeat(64));
+  assert.equal(await store.getVisitorSessionClientId('visitor@example.com', today), 'c'.repeat(64));
+  await assert.rejects(
+    store.claimVisitorSession('visitor@example.com', today, 'd'.repeat(64)),
+    (error) => error.code === 'VISITOR_SESSION_ACTIVE'
+  );
+  await store.bindDeviceToVisitor(firstDevice.deviceId, 'visitor@example.com', today, '192.168.2.1', 'c'.repeat(64));
+  await assert.rejects(
+    store.bindDeviceToVisitor(secondDevice.deviceId, 'visitor@example.com', today, '192.168.2.1', 'd'.repeat(64)),
+    (error) => error.code === 'VISITOR_SESSION_ACTIVE'
+  );
+
+  await store.bindDeviceToVisitor(secondDevice.deviceId, 'visitor@example.com', today, '192.168.2.1', 'c'.repeat(64));
+  assert.deepEqual(
+    (await store.listDeviceBindingIdsForVisitor('visitor@example.com')).sort(),
+    [firstDevice.deviceId, secondDevice.deviceId].sort()
+  );
+
+  await store.claimVisitorSession('visitor@example.com', tomorrow, 'e'.repeat(64));
+  assert.equal(await store.getVisitorSessionClientId('visitor@example.com', tomorrow), 'e'.repeat(64));
+  assert.deepEqual(await store.listDeviceBindingIdsForVisitor('visitor@example.com'), []);
+  await store.bindDeviceToVisitor(secondDevice.deviceId, 'visitor@example.com', tomorrow, '192.168.2.1', 'e'.repeat(64));
+  assert.deepEqual(await store.listDeviceBindingIdsForVisitor('visitor@example.com'), [secondDevice.deviceId]);
 });

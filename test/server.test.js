@@ -107,9 +107,10 @@ test('HTTP API persists SQLite data and admin session across server restarts', a
   assert.equal(invalidAccess.response.status, 400);
   assert.equal(invalidAccess.data.error, 'Enter a valid email address.');
 
+  const visitorClientId = 'c'.repeat(64);
   const visitorAccess = await api('/api/access', {
     method: 'POST',
-    body: { email: 'visitor@example.com' },
+    body: { email: 'visitor@example.com', clientId: visitorClientId },
     ip: '198.51.100.40'
   });
   assert.equal(visitorAccess.response.status, 200);
@@ -117,15 +118,22 @@ test('HTTP API persists SQLite data and admin session across server restarts', a
 
   const registration = await api('/api/register', {
     method: 'POST',
-    body: { name: 'Test Visitor', email: 'visitor@example.com' },
+    body: { name: 'Test Visitor', email: 'visitor@example.com', clientId: visitorClientId },
     ip: '198.51.100.40'
   });
   assert.equal(registration.response.status, 201);
   assert.match(registration.data.qrImageData, /^data:image\/png;base64,/);
 
+  const duplicateVisitorAccess = await api('/api/access', {
+    method: 'POST',
+    body: { email: 'visitor@example.com', clientId: 'd'.repeat(64) }
+  });
+  assert.equal(duplicateVisitorAccess.response.status, 409);
+  assert.equal(duplicateVisitorAccess.data.code, 'VISITOR_SESSION_ACTIVE');
+
   const unconfiguredRouterHeartbeat = await api('/api/visitor/heartbeat', {
     method: 'POST',
-    body: { token: registration.data.token },
+    body: { token: registration.data.token, clientId: visitorClientId },
     ip: '198.51.100.40'
   });
   assert.equal(unconfiguredRouterHeartbeat.data.area, 'Unmapped');
@@ -148,7 +156,7 @@ test('HTTP API persists SQLite data and admin session across server restarts', a
 
   const heartbeat = await api('/api/visitor/heartbeat', {
     method: 'POST',
-    body: { token: registration.data.token },
+    body: { token: registration.data.token, clientId: visitorClientId },
     ip: '192.168.1.25'
   });
   assert.equal(heartbeat.data.area, 'Library');

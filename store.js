@@ -17,6 +17,16 @@ function isUniqueConstraint(error) {
   return error.code === 'SQLITE_CONSTRAINT_UNIQUE' || error.errcode === 2067;
 }
 
+function visitorSessionConflict() {
+  const error = new Error('This account is currently in use on another device. Please try another account after midnight.');
+  error.code = 'VISITOR_SESSION_ACTIVE';
+  return error;
+}
+
+function visitorSessionDocumentId(email, dailyKey) {
+  return crypto.createHash('sha256').update(`${email}\0${dailyKey}`).digest('hex');
+}
+
 function timestampMilliseconds(value) {
   if (!value) return NaN;
   const normalized = value.includes('T') ? value : `${value.replace(' ', 'T')}Z`;
@@ -89,6 +99,13 @@ function initializeSqlite(databasePath = process.env.SQLITE_DATABASE_PATH
       device_suffix TEXT NOT NULL,
       device_name TEXT NOT NULL,
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE TABLE IF NOT EXISTS visitor_session_locks (
+      email TEXT NOT NULL,
+      daily_key TEXT NOT NULL,
+      client_id TEXT NOT NULL,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (email, daily_key)
     );
     CREATE TABLE IF NOT EXISTS router_snapshots (
       router_ip TEXT PRIMARY KEY,
@@ -360,7 +377,33 @@ function createSqliteStore(database) {
         .all(email)
         .map((binding) => binding.deviceId);
     },
-    async bindDeviceToVisitor(deviceId, email, routerIp) {
+    async getVisitorSessionClientId(email, dailyKey) {
+      return database.prepare(`
+        SELECT client_id AS clientId FROM visitor_session_locks
+        WHERE email = ? AND daily_key = ?
+      `).get(email, dailyKey)?.clientId || null;
+    },
+    async claimVisitorSession(email, dailyKey, clientId) {
+      database.exec('BEGIN IMMEDIATE');
+      try {
+        const existingLock = database.prepare(`
+          SELECT client_id FROM visitor_session_locks WHERE email = ? AND daily_key = ?
+        `).get(email, dailyKey);
+        if (existingLock && existingLock.client_id !== clientId) throw visitorSessionConflict();
+        if (!existingLock) {
+          database.prepare('DELETE FROM device_bindings WHERE email = ?').run(email);
+          database.prepare(`
+            INSERT INTO visitor_session_locks (email, daily_key, client_id)
+            VALUES (?, ?, ?)
+          `).run(email, dailyKey, clientId);
+        }
+        database.exec('COMMIT');
+      } catch (error) {
+        database.exec('ROLLBACK');
+        throw error;
+      }
+    },
+    async bindDeviceToVisitor(deviceId, email, dailyKey, routerIp, clientId) {
       const snapshots = database.prepare(`
         SELECT devices_json, observed_at, area_name FROM router_snapshots
         ${routerIp ? 'WHERE router_ip = ? AND' : 'WHERE'}
@@ -373,13 +416,30 @@ function createSqliteStore(database) {
         throw error;
       }
       const device = JSON.parse(snapshot.devices_json).find((item) => item.deviceId === deviceId);
-      database.prepare(`
-        INSERT INTO device_bindings (device_id, email, device_suffix, device_name)
-        VALUES (?, ?, ?, ?)
-        ON CONFLICT(device_id) DO UPDATE SET email = excluded.email
-      `).run(deviceId, email, device.deviceSuffix, device.deviceName);
-      updateBoundVisitorLocation(email, currentDayKey(), device.ipAddress, snapshot.area_name);
-      return { deviceId, email, deviceSuffix: device.deviceSuffix, deviceName: device.deviceName };
+      database.exec('BEGIN IMMEDIATE');
+      try {
+        const existingLock = database.prepare(`
+          SELECT client_id FROM visitor_session_locks WHERE email = ? AND daily_key = ?
+        `).get(email, dailyKey);
+        if (!existingLock || existingLock.client_id !== clientId) throw visitorSessionConflict();
+        database.prepare(`
+          INSERT INTO device_bindings (device_id, email, device_suffix, device_name)
+          VALUES (?, ?, ?, ?)
+          ON CONFLICT(device_id) DO UPDATE SET email = excluded.email
+        `).run(deviceId, email, device.deviceSuffix, device.deviceName);
+        updateBoundVisitorLocation(email, dailyKey, device.ipAddress, snapshot.area_name);
+        database.exec('COMMIT');
+        return {
+          deviceId,
+          email,
+          areaName: snapshot.area_name,
+          deviceSuffix: device.deviceSuffix,
+          deviceName: device.deviceName
+        };
+      } catch (error) {
+        database.exec('ROLLBACK');
+        throw error;
+      }
     },
     async deleteDeviceBinding(deviceId) {
       const result = database.prepare('DELETE FROM device_bindings WHERE device_id = ?').run(deviceId);
@@ -449,6 +509,7 @@ async function createFirestoreStore() {
   const routers = firestore.collection('routers');
   const admins = firestore.collection('admins');
   const deviceBindings = firestore.collection('device_bindings');
+  const visitorSessionLocks = firestore.collection('visitor_session_locks');
   const routerSnapshots = firestore.collection('router_snapshots');
   const openVisitMarkers = firestore.collection('_open_visits');
   const counters = firestore.collection('_counters');
@@ -814,7 +875,32 @@ async function createFirestoreStore() {
       const snapshot = await deviceBindings.where('email', '==', email).get();
       return snapshot.docs.map((document) => document.id);
     },
-    async bindDeviceToVisitor(deviceId, email, routerIp) {
+    async getVisitorSessionClientId(email, dailyKey) {
+      const snapshot = await visitorSessionLocks.doc(visitorSessionDocumentId(email, dailyKey)).get();
+      return snapshot.exists ? snapshot.data().client_id : null;
+    },
+    async claimVisitorSession(email, dailyKey, clientId) {
+      const lockRef = visitorSessionLocks.doc(visitorSessionDocumentId(email, dailyKey));
+      await firestore.runTransaction(async (transaction) => {
+        const [lockSnapshot, emailBindings] = await Promise.all([
+          transaction.get(lockRef),
+          transaction.get(deviceBindings.where('email', '==', email))
+        ]);
+        if (lockSnapshot.exists && lockSnapshot.data().client_id !== clientId) {
+          throw visitorSessionConflict();
+        }
+        if (!lockSnapshot.exists) {
+          for (const binding of emailBindings.docs) transaction.delete(binding.ref);
+          transaction.set(lockRef, {
+            email,
+            daily_key: dailyKey,
+            client_id: clientId,
+            updated_at: timestamp()
+          });
+        }
+      });
+    },
+    async bindDeviceToVisitor(deviceId, email, dailyKey, routerIp, clientId) {
       const snapshots = routerIp
         ? [await routerSnapshots.doc(routerIp).get()]
         : (await routerSnapshots.get()).docs;
@@ -835,24 +921,32 @@ async function createFirestoreStore() {
         error.code = 'DEVICE_NOT_ONLINE';
         throw error;
       }
-      const ref = deviceBindings.doc(deviceId);
+      const lockRef = visitorSessionLocks.doc(visitorSessionDocumentId(email, dailyKey));
+      const bindingRef = deviceBindings.doc(deviceId);
       const binding = await firestore.runTransaction(async (transaction) => {
-        const existing = await transaction.get(ref);
-        const binding = {
+        const [lockSnapshot, existingBinding] = await Promise.all([
+          transaction.get(lockRef),
+          transaction.get(bindingRef)
+        ]);
+        if (!lockSnapshot.exists || lockSnapshot.data().client_id !== clientId) {
+          throw visitorSessionConflict();
+        }
+        const deviceBinding = {
           email,
           device_suffix: device.deviceSuffix,
           device_name: device.deviceName,
-          created_at: existing.exists ? existing.data().created_at : timestamp()
+          created_at: existingBinding.exists ? existingBinding.data().created_at : timestamp()
         };
-        transaction.set(ref, binding);
+        transaction.set(bindingRef, deviceBinding);
         return {
           deviceId,
           email,
+          areaName,
           deviceSuffix: device.deviceSuffix,
           deviceName: device.deviceName
         };
       });
-      await updateBoundVisitorLocation(email, currentDayKey(), device.ipAddress, areaName);
+      await updateBoundVisitorLocation(email, dailyKey, device.ipAddress, areaName);
       return binding;
     },
     async deleteDeviceBinding(deviceId) {

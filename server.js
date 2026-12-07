@@ -118,6 +118,19 @@ function asyncRoute(handler) {
   return (request, response, next) => handler(request, response).catch(next);
 }
 
+async function claimVisitorSession(response, store, email, dailyKey, clientId) {
+  try {
+    await store.claimVisitorSession(email, dailyKey, clientId);
+    return true;
+  } catch (error) {
+    if (error.code === 'VISITOR_SESSION_ACTIVE') {
+      response.status(409).json({ error: error.message, code: error.code });
+      return false;
+    }
+    throw error;
+  }
+}
+
 function localDateParts(date, formatter = dayFormatter) {
   return Object.fromEntries(formatter.formatToParts(date)
     .filter((part) => part.type !== 'literal')
@@ -157,13 +170,18 @@ async function qrResponse(user) {
 app.post('/api/register', asyncRoute(async (request, response) => {
   const name = String(request.body.name || '').trim();
   const email = String(request.body.email || '').trim().toLowerCase();
+  const clientId = String(request.body.clientId || '');
   if (!name || name.length > 100) return response.status(400).json({ error: 'Enter a name between 1 and 100 characters.' });
   if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return response.status(400).json({ error: 'Enter a valid email address.' });
   }
+  if (!/^[a-f0-9]{64}$/.test(clientId)) {
+    return response.status(400).json({ error: 'Could not identify this browser session. Enable site storage and retry.' });
+  }
   const dailyKey = currentDayKey();
   const ip = collectorTrackingEnabled ? null : getClientIp(request);
   const store = await storePromise;
+  if (!await claimVisitorSession(response, store, email, dailyKey, clientId)) return;
   const { user, created } = await store.createOrGetVisitor({
     name,
     email,
@@ -208,13 +226,19 @@ app.get('/api/admin/me', (request, response) => response.json({ authenticated: B
 
 app.post('/api/access', asyncRoute(async (request, response) => {
   const email = String(request.body.email || '').trim().toLowerCase();
+  const clientId = String(request.body.clientId || '');
   if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return response.status(400).json({ error: 'Enter a valid email address.' });
   }
   if (email === adminEmail) return response.json({ requiresPassword: true });
+  if (!/^[a-f0-9]{64}$/.test(clientId)) {
+    return response.status(400).json({ error: 'Could not identify this browser session. Enable site storage and retry.' });
+  }
 
   const store = await storePromise;
-  const user = await store.getUserByEmailDay(email, currentDayKey());
+  const dailyKey = currentDayKey();
+  if (!await claimVisitorSession(response, store, email, dailyKey, clientId)) return;
+  const user = await store.getUserByEmailDay(email, dailyKey);
   if (!user) return response.json({ requiresPassword: false });
   if (!collectorTrackingEnabled) {
     await store.updateVisitorLocation(user.id, user.daily_key, getClientIp(request));
@@ -224,8 +248,12 @@ app.post('/api/access', asyncRoute(async (request, response) => {
 
 app.post('/api/visitor/heartbeat', asyncRoute(async (request, response) => {
   const token = String(request.body.token || '');
+  const clientId = String(request.body.clientId || '');
   if (!/^[A-Za-z0-9_-]{32}$/.test(token)) {
     return response.status(400).json({ error: 'Provide a valid visitor QR token.' });
+  }
+  if (!/^[a-f0-9]{64}$/.test(clientId)) {
+    return response.status(400).json({ error: 'Could not identify this browser session. Enable site storage and retry.' });
   }
   const store = await storePromise;
   const user = await store.getUserByToken(token);
@@ -233,6 +261,7 @@ app.post('/api/visitor/heartbeat', asyncRoute(async (request, response) => {
   if (user.daily_key !== currentDayKey()) {
     return response.status(410).json({ error: 'Visitor QR code expired.' });
   }
+  if (!await claimVisitorSession(response, store, user.email, user.daily_key, clientId)) return;
   const area = collectorTrackingEnabled
     ? user.current_area || 'Unmapped'
     : await store.updateVisitorLocation(user.id, user.daily_key, getClientIp(request));
@@ -376,8 +405,12 @@ app.post('/api/collector/pairing-urls', requireCollector, asyncRoute(async (requ
 
 app.post('/api/visitor/pairing-links', asyncRoute(async (request, response) => {
   const token = String(request.body.token || '');
+  const clientId = String(request.body.clientId || '');
   if (!/^[A-Za-z0-9_-]{32}$/.test(token)) {
     return response.status(400).json({ error: 'Provide a valid visitor QR code.' });
+  }
+  if (!/^[a-f0-9]{64}$/.test(clientId)) {
+    return response.status(400).json({ error: 'Could not identify this browser session. Enable site storage and retry.' });
   }
   const store = await storePromise;
   const user = await store.getUserByToken(token);
@@ -385,28 +418,36 @@ app.post('/api/visitor/pairing-links', asyncRoute(async (request, response) => {
   if (user.daily_key !== currentDayKey()) {
     return response.status(410).json({ error: 'Visitor QR code expired.' });
   }
+  if (!await claimVisitorSession(response, store, user.email, user.daily_key, clientId)) return;
   const routers = await store.listRouters();
   const pairedDeviceIds = collectorTrackingEnabled
     ? await store.listDeviceBindingIdsForVisitor(user.email)
     : [];
+  const activeClientId = await store.getVisitorSessionClientId(user.email, user.daily_key);
   response.json({
     enabled: collectorTrackingEnabled,
     areas: routers.map((router) => router.areaName),
     pairedDeviceIds,
+    sessionClaimedToday: Boolean(activeClientId),
     links: (collectorTrackingEnabled ? routers : []).filter((router) => router.pairingUrl
       && Number.isFinite(timestampMilliseconds(router.pairingUpdatedAt))
       && Date.now() - timestampMilliseconds(router.pairingUpdatedAt) <= 60000).map((router) => ({
+      routerIp: router.ipAddress,
       areaName: router.areaName,
       pairingUrl: router.pairingUrl
     }))
   });
 }));
 
-app.post('/api/collector/pair', requireCollector, asyncRoute(async (request, response) => {
+app.post('/api/visitor/pair', asyncRoute(async (request, response) => {
   const token = String(request.body.token || '');
+  const clientId = String(request.body.clientId || '');
   const deviceId = String(request.body.deviceId || '');
   const routerIp = String(request.body.routerIp || '');
-  if (!/^[A-Za-z0-9_-]{32}$/.test(token) || !/^[a-f0-9]{64}$/.test(deviceId) || !validIpv4(routerIp)) {
+  if (!/^[A-Za-z0-9_-]{32}$/.test(token)
+    || !/^[a-f0-9]{64}$/.test(clientId)
+    || !/^[a-f0-9]{64}$/.test(deviceId)
+    || !validIpv4(routerIp)) {
     return response.status(400).json({ error: 'Provide a valid QR code and detected router device.' });
   }
 
@@ -416,10 +457,67 @@ app.post('/api/collector/pair', requireCollector, asyncRoute(async (request, res
   if (user.daily_key !== currentDayKey()) {
     return response.status(410).json({ error: 'Visitor QR code expired.' });
   }
+  if (!await claimVisitorSession(response, store, user.email, user.daily_key, clientId)) return;
   try {
-    const binding = await store.bindDeviceToVisitor(deviceId, user.email, routerIp);
+    const binding = await store.bindDeviceToVisitor(
+      deviceId,
+      user.email,
+      user.daily_key,
+      routerIp,
+      clientId
+    );
+    response.json({
+      ok: true,
+      deviceId: binding.deviceId,
+      areaName: binding.areaName,
+      deviceSuffix: binding.deviceSuffix
+    });
+  } catch (error) {
+    if (error.code === 'VISITOR_SESSION_ACTIVE') {
+      return response.status(409).json({ error: error.message, code: error.code });
+    }
+    if (error.code === 'DEVICE_NOT_ONLINE') {
+      return response.status(409).json({ error: 'This phone is not currently connected to the selected router.' });
+    }
+    if (error.code === 'ROUTER_NOT_CONFIGURED') {
+      return response.status(400).json({ error: 'The selected router is not configured.' });
+    }
+    throw error;
+  }
+}));
+
+app.post('/api/collector/pair', requireCollector, asyncRoute(async (request, response) => {
+  const token = String(request.body.token || '');
+  const deviceId = String(request.body.deviceId || '');
+  const routerIp = String(request.body.routerIp || '');
+  const clientId = String(request.body.clientId || '');
+  if (!/^[A-Za-z0-9_-]{32}$/.test(token)
+    || !/^[a-f0-9]{64}$/.test(deviceId)
+    || !/^[a-f0-9]{64}$/.test(clientId)
+    || !validIpv4(routerIp)) {
+    return response.status(400).json({ error: 'Provide a valid QR code and detected router device.' });
+  }
+
+  const store = await storePromise;
+  const user = await store.getUserByToken(token);
+  if (!user) return response.status(404).json({ error: 'Visitor QR code not found.' });
+  if (user.daily_key !== currentDayKey()) {
+    return response.status(410).json({ error: 'Visitor QR code expired.' });
+  }
+  if (!await claimVisitorSession(response, store, user.email, user.daily_key, clientId)) return;
+  try {
+    const binding = await store.bindDeviceToVisitor(
+      deviceId,
+      user.email,
+      user.daily_key,
+      routerIp,
+      clientId
+    );
     response.json({ ok: true, deviceSuffix: binding.deviceSuffix });
   } catch (error) {
+    if (error.code === 'VISITOR_SESSION_ACTIVE') {
+      return response.status(409).json({ error: error.message, code: error.code });
+    }
     if (error.code === 'DEVICE_NOT_ONLINE') {
       return response.status(409).json({ error: 'This phone is not currently connected to the selected router.' });
     }
