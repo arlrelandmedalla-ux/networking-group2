@@ -103,6 +103,7 @@ function initializeSqlite(databasePath = process.env.SQLITE_DATABASE_PATH
       daily_key TEXT,
       daily_number INTEGER,
       admin_generated INTEGER NOT NULL DEFAULT 0,
+      qr_revoked INTEGER NOT NULL DEFAULT 0,
       qr_token TEXT NOT NULL UNIQUE,
       active INTEGER NOT NULL DEFAULT 1,
       current_ip TEXT,
@@ -164,6 +165,7 @@ function initializeSqlite(databasePath = process.env.SQLITE_DATABASE_PATH
   if (!userColumns.includes('daily_key')) database.exec('ALTER TABLE users ADD COLUMN daily_key TEXT');
   if (!userColumns.includes('daily_number')) database.exec('ALTER TABLE users ADD COLUMN daily_number INTEGER');
   if (!userColumns.includes('admin_generated')) database.exec('ALTER TABLE users ADD COLUMN admin_generated INTEGER NOT NULL DEFAULT 0');
+  if (!userColumns.includes('qr_revoked')) database.exec('ALTER TABLE users ADD COLUMN qr_revoked INTEGER NOT NULL DEFAULT 0');
   if (!userColumns.includes('time_in')) database.exec('ALTER TABLE users ADD COLUMN time_in TEXT');
   if (!userColumns.includes('time_out')) database.exec('ALTER TABLE users ADD COLUMN time_out TEXT');
   database.exec(`
@@ -299,7 +301,7 @@ function createSqliteStore(database) {
       database.exec('BEGIN IMMEDIATE');
       try {
         user = database.prepare(`
-          SELECT id, name, qr_token, daily_number, daily_key FROM users WHERE email = ? AND daily_key = ?
+          SELECT id, name, email, qr_token, daily_number, daily_key FROM users WHERE email = ? AND daily_key = ?
         `).get(email, dailyKey);
         if (!user) {
           const dailyNumber = database.prepare(`
@@ -314,6 +316,7 @@ function createSqliteStore(database) {
             id: result.lastInsertRowid,
             daily_number: dailyNumber,
             name,
+            email,
             qr_token: token,
             daily_key: dailyKey
           };
@@ -324,7 +327,7 @@ function createSqliteStore(database) {
         database.exec('ROLLBACK');
         if (!isUniqueConstraint(error)) throw error;
         user = database.prepare(`
-          SELECT id, name, qr_token, daily_number, daily_key FROM users WHERE email = ? AND daily_key = ?
+          SELECT id, name, email, qr_token, daily_number, daily_key FROM users WHERE email = ? AND daily_key = ?
         `).get(email, dailyKey);
         if (!user) throw error;
       }
@@ -358,19 +361,50 @@ function createSqliteStore(database) {
       }
     },
     async markAdminGeneratedPass(user) {
-      const result = database.prepare(`
-        UPDATE users SET admin_generated = 1 WHERE id = ? AND daily_key = ?
-      `).run(user.id, user.daily_key);
-      if (!result.changes) throw new Error('Generated visitor pass was not found for this day.');
-      return { ...user, admin_generated: 1 };
+      database.exec('BEGIN IMMEDIATE');
+      try {
+        const existing = database.prepare(`
+          SELECT email, admin_generated FROM users WHERE id = ? AND daily_key = ?
+        `).get(user.id, user.daily_key);
+        if (!existing) throw new Error('Generated visitor pass was not found for this day.');
+        if (existing.email && existing.admin_generated) {
+          const error = new Error('This email has already been used to generate a QR code today.');
+          error.code = 'EMAIL_ALREADY_USED';
+          throw error;
+        }
+        database.prepare(`
+          UPDATE users SET admin_generated = 1 WHERE id = ? AND daily_key = ?
+        `).run(user.id, user.daily_key);
+        database.exec('COMMIT');
+        return { ...user, admin_generated: 1 };
+      } catch (error) {
+        database.exec('ROLLBACK');
+        throw error;
+      }
     },
     async listAdminGeneratedPasses(dailyKey) {
       return database.prepare(`
         SELECT id, daily_number, name, email, daily_key, qr_token
         FROM users
-        WHERE daily_key = ? AND admin_generated = 1
+        WHERE daily_key = ? AND admin_generated = 1 AND qr_revoked = 0
         ORDER BY daily_number, id
       `).all(dailyKey);
+    },
+    async hasAdminGeneratedEmailPass(email, dailyKey) {
+      return Boolean(database.prepare(`
+        SELECT 1 FROM users
+        WHERE email = ? AND daily_key = ? AND admin_generated = 1
+      `).get(email, dailyKey));
+    },
+    async revokeAdminGeneratedPass(token, dailyKey) {
+      const result = database.prepare(`
+        UPDATE users SET qr_revoked = 1
+        WHERE qr_token = ? AND daily_key = ? AND admin_generated = 1
+      `).run(token, dailyKey);
+      return result.changes > 0 || Boolean(database.prepare(`
+        SELECT 1 FROM users
+        WHERE qr_token = ? AND daily_key = ? AND admin_generated = 1 AND qr_revoked = 1
+      `).get(token, dailyKey));
     },
     async getUserByToken(token) {
       return database.prepare('SELECT * FROM users WHERE qr_token = ?').get(token) || null;
@@ -379,9 +413,10 @@ function createSqliteStore(database) {
       return database.prepare('SELECT * FROM users WHERE email = ? AND daily_key = ?').get(email, dailyKey) || null;
     },
     async toggleVisit(token, dailyKey) {
-      const user = database.prepare('SELECT id, name, daily_key, current_ip, current_area FROM users WHERE qr_token = ?').get(token);
+      const user = database.prepare('SELECT id, name, daily_key, current_ip, current_area, qr_revoked FROM users WHERE qr_token = ?').get(token);
       if (!user) return { code: 'not_found' };
       if (user.daily_key !== dailyKey) return { code: 'expired' };
+      if (user.qr_revoked) return { code: 'revoked' };
 
       database.exec('BEGIN IMMEDIATE');
       try {
@@ -913,6 +948,7 @@ async function createFirestoreStore() {
           daily_key: dailyKey,
           email_daily_key: `${email}|${dailyKey}`,
           qr_token: token,
+          qr_revoked: false,
           active: 1,
           current_ip: ip,
           current_area: area,
@@ -952,6 +988,7 @@ async function createFirestoreStore() {
           daily_key: dailyKey,
           email_daily_key: null,
           qr_token: token,
+          qr_revoked: false,
           active: 1,
           current_ip: null,
           current_area: null,
@@ -967,28 +1004,59 @@ async function createFirestoreStore() {
     },
     async markAdminGeneratedPass(user) {
       const canonicalRef = users.doc(userDocumentId(user.email, user.daily_key, user.id));
-      const canonicalSnapshot = await canonicalRef.get();
-      let ref = canonicalSnapshot.exists
-        && Number(canonicalSnapshot.data().id) === Number(user.id)
-        ? canonicalRef
-        : null;
-      if (!ref) {
-        const matchingEmailSnapshot = await users
-          .where('email_daily_key', '==', `${user.email}|${user.daily_key}`)
-          .get();
-        const matchingDocument = matchingEmailSnapshot.docs
-          .find((document) => Number(document.data().id) === Number(user.id));
-        if (matchingDocument) ref = matchingDocument.ref;
-      }
-      if (!ref) throw new Error('Generated visitor pass was not found for this day.');
-      await ref.update({ admin_generated: true });
-      return { ...user, admin_generated: true };
+      return firestore.runTransaction(async (transaction) => {
+        const canonicalSnapshot = await transaction.get(canonicalRef);
+        const documents = [];
+        if (user.email) {
+          const matchingEmailSnapshot = await transaction.get(
+            users.where('email_daily_key', '==', `${user.email}|${user.daily_key}`)
+          );
+          documents.push(...matchingEmailSnapshot.docs);
+        }
+        if (canonicalSnapshot.exists
+          && !documents.some((document) => document.ref.path === canonicalRef.path)) {
+          documents.push(canonicalSnapshot);
+        }
+        const matchingDocument = documents.find(
+          (document) => Number(document.data().id) === Number(user.id)
+        );
+        if (!matchingDocument) throw new Error('Generated visitor pass was not found for this day.');
+        const existing = matchingDocument.data();
+        if (user.email && existing.admin_generated === true) {
+          const error = new Error('This email has already been used to generate a QR code today.');
+          error.code = 'EMAIL_ALREADY_USED';
+          throw error;
+        }
+        transaction.update(matchingDocument.ref, { admin_generated: true });
+        return { ...existing, admin_generated: true };
+      });
     },
     async listAdminGeneratedPasses(dailyKey) {
       const snapshot = await users.where('daily_key', '==', dailyKey).get();
       return snapshot.docs.map((document) => document.data())
-        .filter((user) => user.admin_generated === true)
+        .filter((user) => user.admin_generated === true && user.qr_revoked !== true)
         .sort((left, right) => dailyVisitorId(left) - dailyVisitorId(right));
+    },
+    async hasAdminGeneratedEmailPass(email, dailyKey) {
+      const snapshot = await users
+        .where('email_daily_key', '==', `${email}|${dailyKey}`)
+        .get();
+      return snapshot.docs.some((document) => document.data().admin_generated === true);
+    },
+    async revokeAdminGeneratedPass(token, dailyKey) {
+      return firestore.runTransaction(async (transaction) => {
+        const snapshot = await transaction.get(
+          users.where('qr_token', '==', token).limit(1)
+        );
+        const document = snapshot.docs.find((candidate) => (
+          candidate.data().daily_key === dailyKey
+          && candidate.data().admin_generated === true
+        ));
+        if (!document) return false;
+        if (document.data().qr_revoked === true) return true;
+        transaction.update(document.ref, { qr_revoked: true });
+        return true;
+      });
     },
     async getUserByToken(token) {
       const result = await users.where('qr_token', '==', token).limit(1).get();
@@ -1011,6 +1079,7 @@ async function createFirestoreStore() {
       const user = await getUserByToken(token);
       if (!user) return { code: 'not_found' };
       if (user.daily_key !== dailyKey) return { code: 'expired' };
+      if (user.qr_revoked === true) return { code: 'revoked' };
       const openKey = `${user.id}|${dailyKey}`;
       return firestore.runTransaction(async (transaction) => {
         const markerRef = openVisitMarkers.doc(openKey);

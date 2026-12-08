@@ -226,7 +226,10 @@ test('admin-generated QR history is unique and limited to the requested day', as
   });
 
   await store.markAdminGeneratedPass(adminVisitor.user);
-  await store.markAdminGeneratedPass(adminVisitor.user);
+  await assert.rejects(
+    store.markAdminGeneratedPass(adminVisitor.user),
+    (error) => error.code === 'EMAIL_ALREADY_USED'
+  );
   await store.markAdminGeneratedPass(adminGuest.user);
   assert.deepEqual(
     (await store.listAdminGeneratedPasses(today)).map((user) => user.daily_number),
@@ -234,6 +237,31 @@ test('admin-generated QR history is unique and limited to the requested day', as
   );
   assert.deepEqual(await store.listAdminGeneratedPasses('2025-01-03'), []);
   assert.equal(mobileVisitor.user.daily_number, 1);
+});
+
+test('revoking a generated QR preserves history and reserves its email for the day', async (t) => {
+  const database = initializeSqlite(':memory:');
+  t.after(() => database.close());
+  const store = createSqliteStore(database);
+  const dailyKey = '2025-01-02';
+  const visitor = await store.createOrGetVisitor({
+    name: 'Email Visitor',
+    email: 'email-visitor@example.com',
+    dailyKey,
+    token: 'email-visitor-token',
+    ip: null
+  });
+  await store.markAdminGeneratedPass(visitor.user);
+  const visit = await store.toggleVisit(visitor.user.qr_token, dailyKey);
+
+  assert.equal(await store.hasAdminGeneratedEmailPass(visitor.user.email, dailyKey), true);
+  assert.equal(await store.revokeAdminGeneratedPass(visitor.user.qr_token, dailyKey), true);
+  assert.equal(await store.revokeAdminGeneratedPass(visitor.user.qr_token, dailyKey), true);
+  assert.equal((await store.getUserByToken(visitor.user.qr_token)).qr_revoked, 1);
+  assert.deepEqual(await store.toggleVisit(visitor.user.qr_token, dailyKey), { code: 'revoked' });
+  assert.deepEqual(await store.listAdminGeneratedPasses(dailyKey), []);
+  assert.equal((await store.listRecords('2025-01-03', dailyKey))[0].visitId, visit.visitId);
+  assert.equal(await store.hasAdminGeneratedEmailPass(visitor.user.email, '2025-01-03'), false);
 });
 
 test('existing SQLite visitor rows receive daily IDs on startup', (t) => {

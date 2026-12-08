@@ -233,6 +233,12 @@ async function qrResponse(user) {
   };
 }
 
+function rejectRevokedQr(response, user) {
+  if (!user.qr_revoked) return false;
+  response.status(410).json({ error: 'This QR code was deleted and can no longer be used.' });
+  return true;
+}
+
 app.post('/api/register', asyncRoute(async (request, response) => {
   const name = String(request.body.name || '').trim();
   const email = String(request.body.email || '').trim().toLowerCase();
@@ -255,6 +261,7 @@ app.post('/api/register', asyncRoute(async (request, response) => {
     token: crypto.randomBytes(24).toString('base64url'),
     ip
   });
+  if (rejectRevokedQr(response, user)) return;
   response.status(created ? 201 : 200).json(await qrResponse(user));
 }));
 
@@ -262,6 +269,7 @@ app.get('/api/qr/:token.png', asyncRoute(async (request, response) => {
   const store = await storePromise;
   const user = await store.getUserByToken(request.params.token);
   if (!user) return response.status(404).json({ error: 'QR code not found.' });
+  if (rejectRevokedQr(response, user)) return;
   if (user.daily_key !== currentDayKey()) {
     return response.status(410).json({ error: 'This QR code expired at midnight.' });
   }
@@ -283,6 +291,7 @@ app.get('/api/qr/:token.svg', asyncRoute(async (request, response) => {
   const store = await storePromise;
   const user = await store.getUserByToken(request.params.token);
   if (!user) return response.status(404).json({ error: 'QR code not found.' });
+  if (rejectRevokedQr(response, user)) return;
   if (user.daily_key !== currentDayKey()) {
     return response.status(410).json({ error: 'This QR code expired at midnight.' });
   }
@@ -300,6 +309,7 @@ app.post('/api/admin/scan', requireAdmin, asyncRoute(async (request, response) =
   const result = await store.toggleVisit(token, currentDayKey());
   if (result.code === 'not_found') return response.status(404).json({ error: 'QR code not found.' });
   if (result.code === 'expired') return response.status(410).json({ error: 'This QR code expired at midnight.' });
+  if (result.code === 'revoked') return response.status(410).json({ error: 'This QR code was deleted and can no longer be used.' });
   response.status(result.action === 'time_in' ? 201 : 200).json(result);
 }));
 
@@ -317,6 +327,7 @@ app.get('/api/admin/visitors/qr', requireAdmin, asyncRoute(async (request, respo
         name: user.name,
         email: user.email,
         date: user.daily_key,
+        token: user.qr_token,
         qrImageUrl: `/api/qr/${token}.png`,
         qrDownloadUrl: `/api/qr/${token}.svg?download=1`
       };
@@ -335,6 +346,9 @@ app.post('/api/admin/visitors/qr', requireAdmin, asyncRoute(async (request, resp
   }
   const store = await storePromise;
   const dailyKey = currentDayKey();
+  if (email && await store.hasAdminGeneratedEmailPass(email, dailyKey)) {
+    return response.status(409).json({ error: 'This email has already been used to generate a QR code today.' });
+  }
   const result = email
     ? await store.createOrGetVisitor({
       name,
@@ -348,8 +362,26 @@ app.post('/api/admin/visitors/qr', requireAdmin, asyncRoute(async (request, resp
       dailyKey,
       token: crypto.randomBytes(24).toString('base64url')
     });
-  const user = await store.markAdminGeneratedPass(result.user);
-  response.status(result.created ? 201 : 200).json(await qrResponse(user));
+  try {
+    const user = await store.markAdminGeneratedPass(result.user);
+    response.status(result.created ? 201 : 200).json(await qrResponse(user));
+  } catch (error) {
+    if (error.code === 'EMAIL_ALREADY_USED') {
+      return response.status(409).json({ error: error.message });
+    }
+    throw error;
+  }
+}));
+
+app.delete('/api/admin/visitors/qr/:token', requireAdmin, asyncRoute(async (request, response) => {
+  const token = String(request.params.token || '');
+  if (!/^[A-Za-z0-9_-]{32}$/.test(token)) {
+    return response.status(400).json({ error: 'Provide a valid generated QR code.' });
+  }
+  const store = await storePromise;
+  const deleted = await store.revokeAdminGeneratedPass(token, currentDayKey());
+  if (!deleted) return response.status(404).json({ error: 'Generated QR code not found for today.' });
+  response.status(204).end();
 }));
 
 app.get('/api/admin/me', (request, response) => response.json({ authenticated: Boolean(request.session.adminId) }));
@@ -370,6 +402,7 @@ app.post('/api/access', asyncRoute(async (request, response) => {
   if (!await claimVisitorSession(response, store, email, dailyKey, clientId)) return;
   const user = await store.getUserByEmailDay(email, dailyKey);
   if (!user) return response.json({ requiresPassword: false });
+  if (rejectRevokedQr(response, user)) return;
   if (!collectorTrackingEnabled) {
     await store.updateVisitorLocation(user.id, user.daily_key, getClientIp(request));
   }
@@ -388,6 +421,7 @@ app.post('/api/visitor/heartbeat', asyncRoute(async (request, response) => {
   const store = await storePromise;
   const user = await store.getUserByToken(token);
   if (!user) return response.status(404).json({ error: 'Visitor QR code not found.' });
+  if (rejectRevokedQr(response, user)) return;
   if (user.daily_key !== currentDayKey()) {
     return response.status(410).json({ error: 'Visitor QR code expired.' });
   }
@@ -545,6 +579,7 @@ app.post('/api/visitor/pairing-links', asyncRoute(async (request, response) => {
   const store = await storePromise;
   const user = await store.getUserByToken(token);
   if (!user) return response.status(404).json({ error: 'Visitor QR code not found.' });
+  if (rejectRevokedQr(response, user)) return;
   if (user.daily_key !== currentDayKey()) {
     return response.status(410).json({ error: 'Visitor QR code expired.' });
   }
@@ -584,6 +619,7 @@ app.post('/api/visitor/pair', asyncRoute(async (request, response) => {
   const store = await storePromise;
   const user = await store.getUserByToken(token);
   if (!user) return response.status(404).json({ error: 'Visitor QR code not found.' });
+  if (rejectRevokedQr(response, user)) return;
   if (user.daily_key !== currentDayKey()) {
     return response.status(410).json({ error: 'Visitor QR code expired.' });
   }
@@ -631,6 +667,7 @@ app.post('/api/collector/pair', requireCollector, asyncRoute(async (request, res
   const store = await storePromise;
   const user = await store.getUserByToken(token);
   if (!user) return response.status(404).json({ error: 'Visitor QR code not found.' });
+  if (rejectRevokedQr(response, user)) return;
   if (user.daily_key !== currentDayKey()) {
     return response.status(410).json({ error: 'Visitor QR code expired.' });
   }

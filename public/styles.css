@@ -303,7 +303,10 @@ th { color: #86a1bf; }
 .generated-qr-list { margin-top: 16px; padding: 16px; border: 1px solid var(--line); border-radius: 12px; background: rgba(5, 15, 28, .36); }
 .generated-qr-list > .message { color: var(--muted); }
 .generated-qr-name-list { display: grid; gap: 8px; margin-top: 14px; }
+.generated-qr-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
 .generated-qr-name { width: 100%; text-align: left; }
+.generated-qr-delete { display: inline-grid; place-items: center; min-width: 40px; min-height: 40px; }
+.generated-qr-delete:disabled { cursor: wait; opacity: .7; }
 .generated-qr-name[aria-pressed="true"] { border-color: var(--cyan); color: var(--text); }
 .generated-qr-detail { display: grid; justify-items: center; gap: 9px; margin-top: 14px; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); text-align: center; }
 .generated-qr-detail img { width: min(100%, 200px); aspect-ratio: 1; padding: 8px; border-radius: 10px; background: #fff; object-fit: contain; }

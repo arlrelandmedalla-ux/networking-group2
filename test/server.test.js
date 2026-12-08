@@ -217,9 +217,7 @@ test('HTTP API persists SQLite data and admin session across server restarts', a
     cookie,
     body: { name: 'Updated Email Visitor', email: 'admin-created@example.com' }
   });
-  assert.equal(repeatedGeneratedEmailQr.response.status, 200);
-  assert.equal(repeatedGeneratedEmailQr.data.id, generatedEmailQr.data.id);
-  assert.equal(repeatedGeneratedEmailQr.data.token, generatedEmailQr.data.token);
+  assert.equal(repeatedGeneratedEmailQr.response.status, 409);
 
   const generatedPassList = await api('/api/admin/visitors/qr', { cookie });
   assert.equal(generatedPassList.response.status, 200);
@@ -234,6 +232,41 @@ test('HTTP API persists SQLite data and admin session across server restarts', a
     generatedPassList.data.passes.find((pass) => pass.id === 2).qrDownloadUrl,
     `/api/qr/${generatedGuestQr.data.token}.svg?download=1`
   );
+  assert.equal(generatedPassList.data.passes.find((pass) => pass.id === 2).token, generatedGuestQr.data.token);
+
+  const deletedGuestQr = await api(`/api/admin/visitors/qr/${generatedGuestQr.data.token}`, {
+    method: 'DELETE',
+    cookie
+  });
+  assert.equal(deletedGuestQr.response.status, 204);
+  assert.equal((await api(`/api/qr/${generatedGuestQr.data.token}.png`)).response.status, 410);
+  const deletedGuestScan = await api('/api/admin/scan', {
+    method: 'POST',
+    cookie,
+    body: { token: generatedGuestQr.data.token }
+  });
+  assert.equal(deletedGuestScan.response.status, 410);
+  const passListAfterGuestDelete = await api('/api/admin/visitors/qr', { cookie });
+  assert.deepEqual(passListAfterGuestDelete.data.passes.map((pass) => pass.id), [1, 3]);
+
+  const deletedEmailQr = await api(`/api/admin/visitors/qr/${generatedEmailQr.data.token}`, {
+    method: 'DELETE',
+    cookie
+  });
+  assert.equal(deletedEmailQr.response.status, 204);
+  const deletedEmailAccess = await api('/api/access', {
+    method: 'POST',
+    body: { email: 'admin-created@example.com', clientId: 'e'.repeat(64) }
+  });
+  assert.equal(deletedEmailAccess.response.status, 410);
+  const reusedDeletedEmail = await api('/api/admin/visitors/qr', {
+    method: 'POST',
+    cookie,
+    body: { name: 'Email Visitor Again', email: 'admin-created@example.com' }
+  });
+  assert.equal(reusedDeletedEmail.response.status, 409);
+  const passListAfterEmailDelete = await api('/api/admin/visitors/qr', { cookie });
+  assert.deepEqual(passListAfterEmailDelete.data.passes.map((pass) => pass.id), [1]);
 
   const invalidGeneratedQr = await api('/api/admin/visitors/qr', {
     method: 'POST',
