@@ -119,7 +119,7 @@ async function visibleText(page, text) {
 
 async function clickMenuPath(page, labels) {
   for (const label of labels) {
-    await (await visibleText(page, label)).click({ timeout: 10000 });
+    await (await visibleText(page, label)).click({ timeout: 10000, noWaitAfter: true });
     await page.waitForTimeout(MENU_SETTLE_DELAY_MS);
   }
 }
@@ -131,7 +131,7 @@ async function openConnectedDevicesCard(page) {
         .filter({ hasText: 'Connected Devices' })
         .first();
       if (await card.count() && await card.isVisible()) {
-        await card.click({ timeout: 10000 });
+        await card.click({ timeout: 10000, noWaitAfter: true });
         return true;
       }
     }

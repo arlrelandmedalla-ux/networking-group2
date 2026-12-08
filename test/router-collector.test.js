@@ -45,7 +45,7 @@ test('collector skips the Basic menu when the connected devices card is already 
 
   await openConnectedDevicesCard(page);
 
-  assert.deepEqual(calls, [{ timeout: 10000 }]);
+  assert.deepEqual(calls, [{ timeout: 10000, noWaitAfter: true }]);
 });
 
 test('collector finds the connected devices card inside a router frame', async () => {
@@ -67,7 +67,7 @@ test('collector finds the connected devices card inside a router frame', async (
 
   await openConnectedDevicesCard(mainPage);
 
-  assert.deepEqual(calls, [{ timeout: 10000 }]);
+  assert.deepEqual(calls, [{ timeout: 10000, noWaitAfter: true }]);
 });
 
 test('collector waits for a visible router password field to disappear before scanning', async () => {
@@ -313,7 +313,10 @@ test('collector updates connected devices without reloading and leaves the route
         first: () => card,
         count: async () => Number(view === 'basic'),
         isVisible: async () => view === 'basic',
-        click: async () => { view = 'connected'; }
+        click: async (options) => {
+          assert.equal(options.noWaitAfter, true);
+          view = 'connected';
+        }
       };
       return card;
     },
@@ -337,7 +340,8 @@ test('collector updates connected devices without reloading and leaves the route
         },
         nth: () => ({
           isVisible: async () => true,
-          click: async () => {
+          click: async (options) => {
+            assert.equal(options.noWaitAfter, true);
             if (menuLabel === 'Basic') {
               basicVisits += 1;
               view = 'basic';
