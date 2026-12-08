@@ -295,6 +295,7 @@ test('collector updates connected devices without reloading and leaves the route
   let connectedRows = [];
   let dhcpRows = [['Phone', '02-00-00-00-00-01', '192.168.2.102']];
   let advancedVisits = 0;
+  let basicVisits = 0;
   let connectedTableWaits = 0;
   const menuSelector = 'li, a, button, [role="button"], [role="menuitem"], tr, td, th, [role="row"], [role="cell"], div, span';
   const page = {
@@ -337,7 +338,10 @@ test('collector updates connected devices without reloading and leaves the route
         nth: () => ({
           isVisible: async () => true,
           click: async () => {
-            if (menuLabel === 'Basic') view = 'basic';
+            if (menuLabel === 'Basic') {
+              basicVisits += 1;
+              view = 'basic';
+            }
             if (menuLabel === 'Advanced') {
               advancedVisits += 1;
               view = 'advanced';
@@ -355,9 +359,11 @@ test('collector updates connected devices without reloading and leaves the route
     assert.equal(first.length, 1);
     assert.equal(connectedTableWaits, 1);
     assert.equal(view, 'connected');
+    assert.equal(basicVisits, 1);
 
     await collectRouterDevices(page, '192.168.2.1');
     assert.equal(advancedVisits, 1);
+    assert.equal(basicVisits, 2);
     assert.equal(view, 'connected');
 
     connectedRows = [['New Phone', '192.168.2.103', 'Wireless']];
@@ -368,6 +374,7 @@ test('collector updates connected devices without reloading and leaves the route
     const updated = await collectRouterDevices(page, '192.168.2.1');
     assert.equal(updated[0].deviceName, 'New Phone');
     assert.equal(advancedVisits, 2);
+    assert.equal(basicVisits, 4);
     assert.equal(view, 'connected');
   } finally {
     if (originalSecret === undefined) delete process.env.COLLECTOR_SECRET;

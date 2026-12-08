@@ -14,7 +14,7 @@ const ipv4Pattern = /\b(?:\d{1,3}\.){3}\d{1,3}\b/;
 const macPattern = /\b(?:[a-f0-9]{2}[:-]){5}[a-f0-9]{2}\b/i;
 const MENU_ITEM_WAIT_MS = 10000;
 const MENU_ITEM_POLL_MS = 100;
-const DHCP_LEASE_CACHE_MS = 15000;
+const DHCP_LEASE_CACHE_MS = 30000;
 const MENU_SETTLE_DELAY_MS = 250;
 const CONNECTED_DEVICE_TABLE_WAIT_MS = 2000;
 const dhcpLeaseCacheByPage = new WeakMap();
@@ -210,7 +210,6 @@ async function readConnectedDeviceRows(page, routerIp) {
 
 async function collectRouterDevices(page, routerIp) {
   await waitForManualLogin(page, routerIp);
-  await clickMenuPath(page, ['Basic']);
   await openConnectedDevicesCard(page);
   const activeRowsWithIp = await readConnectedDeviceRows(page, routerIp);
   if (!activeRowsWithIp.length) return [];
