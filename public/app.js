@@ -702,14 +702,17 @@ async function loadRouters() {
     routerLink.addEventListener('click', async (event) => {
       event.preventDefault();
       try {
-        const currentRouters = await api('/api/admin/routers');
-        const currentRouter = currentRouters.find((item) => item.ipAddress === router.ipAddress);
-        await window.RouterAdmin.openRouterAdminWindow(router.ipAddress, currentRouter?.pairingUrl);
-        await api('/api/admin/collector/refresh', {
+        await window.RouterAdmin.openRouterAdminWindow(router.ipAddress, router.pairingUrl);
+        const message = $('#router-message');
+        message.textContent = `Collector Chrome window opened for ${router.areaName}. Requesting a fresh scan...`;
+        api('/api/admin/collector/refresh', {
           method: 'POST',
           body: JSON.stringify({ routerIp: router.ipAddress })
+        }).then(() => {
+          message.textContent = `Collector Chrome window opened for ${router.areaName}. Sign in there if asked; scans continue while this window is open. Closing it stops scans for this router until you click its IP again.`;
+        }).catch((error) => {
+          message.textContent = `Collector Chrome window opened for ${router.areaName}, but the fresh scan request failed: ${error.message}`;
         });
-        $('#router-message').textContent = `Collector Chrome window opened for ${router.areaName}. Sign in there if asked; scans continue while this window is open. Closing it stops scans for this router until you click its IP again.`;
       } catch (error) {
         $('#router-message').textContent = `Could not open the collector Chrome window for ${router.areaName}: ${error.message}`;
       }

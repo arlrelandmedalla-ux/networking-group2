@@ -278,6 +278,12 @@ th { color: #86a1bf; }
   .topbar { min-height: 64px; padding-top: 10px; padding-bottom: 10px; }
   .brand-mark { width: 36px; height: 36px; }
   main { padding: 14px 28px 20px; }
+}
+@media (min-width: 1001px) {
+  #scanner-panel { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(300px, .75fr); gap: 20px; align-items: start; }
+  #scanner-panel > .dashboard-heading { grid-column: 1 / -1; margin-bottom: 0; }
+  #scanner-panel > .card + .card { margin-top: 0; }
+  #scanner-panel > .scanner-card { max-width: none; }
   .auth-stage { min-height: calc(100svh - 98px); padding-top: 8px; padding-bottom: 8px; gap: clamp(28px, 5vw, 80px); }
   .auth-copy h2 { margin: 12px 0; font-size: clamp(2.8rem, 5vw, 4.4rem); }
   .auth-intro { font-size: .94rem; line-height: 1.55; }
