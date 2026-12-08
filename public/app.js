@@ -20,6 +20,7 @@ let pairingLinks = [];
 let configuredRouterNames = [];
 let emailCheckInProgress = false;
 let qrScanner;
+let scannerLibraryPromise;
 let scannerStarted = false;
 let scannerStarting = false;
 let scannerStopping = false;
@@ -835,8 +836,6 @@ async function showDashboard() {
   $('#admin-login-stage').classList.add('hidden');
   $('#dashboard').classList.remove('hidden');
   await loadRouters();
-  await loadActiveUsers();
-  await loadCollectorDevices();
 }
 
 $('#toggle-collector-devices').addEventListener('click', () => {
@@ -851,6 +850,12 @@ document.querySelectorAll('.side-nav[data-panel]').forEach((button) => button.ad
   button.classList.add('active'); $(`#${button.dataset.panel}`).classList.remove('hidden');
   if (button.dataset.panel === 'scanner-panel') startCamera();
   else stopCamera();
+  if (button.dataset.panel === 'tracking-panel') {
+    loadActiveUsers().catch((error) => {
+      $('#last-updated').textContent = `Could not refresh tracking: ${error.message}`;
+    });
+    loadCollectorDevices();
+  }
   if (button.dataset.panel === 'records-panel') {
     loadRecords('all')
       .then(() => { $('#records-message').textContent = 'Showing all visit records.'; })
@@ -910,15 +915,13 @@ $('#scan-form').addEventListener('submit', async (event) => {
 async function startCamera() {
   scannerShouldRun = true;
   if (scannerStarted || scannerStarting || scannerStopping) return;
-  if (!window.Html5Qrcode) {
-    scannerShouldRun = false;
-    $('#scan-message').textContent = 'Camera scanner is still loading. Refresh the page and try again.';
-    return;
-  }
   scannerStarting = true;
-  $('#scan-message').textContent = 'Requesting camera permission...';
-  qrScanner = qrScanner || new Html5Qrcode('qr-reader');
+  $('#scan-message').textContent = 'Loading QR scanner...';
   try {
+    await loadScannerLibrary();
+    if (!scannerShouldRun) return;
+    $('#scan-message').textContent = 'Requesting camera permission...';
+    qrScanner = qrScanner || new Html5Qrcode('qr-reader');
     await qrScanner.start(
       { facingMode: 'environment' },
       { fps: 10, qrbox: { width: 220, height: 220 } },
@@ -936,6 +939,7 @@ async function startCamera() {
       () => {}
     );
     scannerStarted = true;
+    $('#qr-reader').classList.add('is-scanning');
     if (!scannerShouldRun) {
       scannerStarting = false;
       await stopCamera();
@@ -945,11 +949,35 @@ async function startCamera() {
     $('#scan-message').textContent = 'Camera ready. Point it at the user QR code.';
   } catch (error) {
     scannerShouldRun = false;
-    $('#scan-message').textContent = 'Camera could not open. Allow camera access in the browser, then try again.';
+    $('#qr-reader').classList.remove('is-scanning');
+    $('#scan-message').textContent = `Camera could not open. ${error.message} Check camera permission and try again.`;
   } finally {
     scannerStarting = false;
     if (scannerShouldRun && !scannerStarted && !scannerStopping) startCamera();
   }
+}
+function loadScannerLibrary() {
+  if (window.Html5Qrcode) return Promise.resolve();
+  if (!scannerLibraryPromise) {
+    scannerLibraryPromise = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = '/vendor/html5-qrcode.min.js';
+      script.async = true;
+      script.onload = () => {
+        if (window.Html5Qrcode) resolve();
+        else {
+          scannerLibraryPromise = undefined;
+          reject(new Error('The QR scanner library did not initialize.'));
+        }
+      };
+      script.onerror = () => {
+        scannerLibraryPromise = undefined;
+        reject(new Error('Could not load the QR scanner library. Check your connection and retry.'));
+      };
+      document.head.append(script);
+    });
+  }
+  return scannerLibraryPromise;
 }
 async function stopCamera() {
   scannerShouldRun = false;
@@ -962,18 +990,25 @@ async function stopCamera() {
     $('#scan-message').textContent = `Could not stop the camera: ${error.message}`;
   } finally {
     scannerStopping = false;
+    $('#qr-reader').classList.remove('is-scanning');
     $('#start-camera').classList.remove('hidden');
     if (scannerShouldRun && !$('#scanner-panel').classList.contains('hidden')) startCamera();
   }
 }
 $('#start-camera').addEventListener('click', startCamera);
 setInterval(() => {
-  if (!$('#dashboard').classList.contains('hidden')) {
-    loadActiveUsers().catch(() => {});
+  if (!$('#dashboard').classList.contains('hidden')
+    && !$('#tracking-panel').classList.contains('hidden')
+    && document.visibilityState === 'visible') {
+    loadActiveUsers().catch((error) => {
+      $('#last-updated').textContent = `Could not refresh tracking: ${error.message}`;
+    });
   }
 }, 3000);
 setInterval(() => {
-  if (!$('#dashboard').classList.contains('hidden')) loadCollectorDevices();
+  if (!$('#dashboard').classList.contains('hidden')
+    && !$('#tracking-panel').classList.contains('hidden')
+    && document.visibilityState === 'visible') loadCollectorDevices();
 }, 10000);
 restoreVisitorSession();
 api('/api/admin/me').then((result) => { if (result.authenticated) showDashboard(); });

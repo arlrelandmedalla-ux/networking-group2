@@ -184,11 +184,26 @@
         <div class="admin-layout">
           <aside class="admin-sidebar">
             <p class="sidebar-title">GatePass Admin</p>
-            <button class="side-nav active" data-panel="home-panel">⌂ <span>Home</span></button>
-            <button class="side-nav" data-panel="tracking-panel">◷ <span>Tracking</span></button>
-            <button class="side-nav" data-panel="scanner-panel">▣ <span>Scanner</span></button>
-            <button class="side-nav" data-panel="records-panel">▤ <span>Records</span></button>
-            <button id="logout-button" class="side-nav sign-out">↪ <span>Sign out</span></button>
+            <button class="side-nav active" data-panel="home-panel">
+              <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m3 10 9-7 9 7M5 9v11h14V9M9 20v-6h6v6"></path></svg></span>
+              <span>Home</span>
+            </button>
+            <button class="side-nav" data-panel="tracking-panel">
+              <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg></span>
+              <span>Tracking</span>
+            </button>
+            <button class="side-nav" data-panel="scanner-panel">
+              <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 7V3h4M17 3h4v4M21 17v4h-4M7 21H3v-4M8 8h8v8H8z"></path><path d="M11 11h2v2h-2z"></path></svg></span>
+              <span>Scanner</span>
+            </button>
+            <button class="side-nav" data-panel="records-panel">
+              <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 3h14v18H5zM8 8h8M8 12h8M8 16h6"></path></svg></span>
+              <span>Records</span>
+            </button>
+            <button id="logout-button" class="side-nav sign-out">
+              <span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m10 17 5-5-5-5M15 12H3M12 3h7a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-7"></path></svg></span>
+              <span>Sign out</span>
+            </button>
           </aside>
           <div class="admin-content">
             <section id="home-panel" class="admin-panel">
@@ -247,7 +262,6 @@
       </div>
     </section>
   </main>
-  <script src="/vendor/html5-qrcode.min.js" defer></script>
   <script src="/visitor-session-store.js" defer></script>
   <script src="/visitor-pairing.js" defer></script>
   <script src="/router-admin.js" defer></script>
