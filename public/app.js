@@ -344,13 +344,17 @@ function showQrResult(registration) {
   startPairingLinksRefresh(registration.token);
 }
 
-async function loadPairingLinks(token) {
+async function loadPairingLinks(token, userInitiated = false) {
   if (pairingLinksInFlight) return;
   pairingLinksInFlight = true;
   const actionVersion = pairingActionVersion;
   const section = $('#pairing-section');
   const linksContainer = $('#pairing-links');
   const message = $('#pairing-message');
+  if (userInitiated) {
+    section.classList.remove('hidden');
+    message.textContent = 'Checking this phone against the connected routers...';
+  }
   try {
     if (!visitorClientId) {
       message.textContent = visitorClientIdMessage();
@@ -390,7 +394,7 @@ async function loadPairingLinks(token) {
       message.textContent = `Phone pairing is not ready yet. Start the local router collector. ${routerConnectionMessage()}`;
       return;
     }
-    await updateCurrentPairingLink(token);
+    await updateCurrentPairingLink(token, userInitiated);
   } catch (error) {
     if (visitorToken !== token) return;
     if (error.code === 'VISITOR_SESSION_ACTIVE') {
@@ -544,6 +548,19 @@ function startPairingLinksRefresh(token) {
   pairingLinksTimer = setInterval(() => loadPairingLinks(token), 10000);
   pairingDetectionTimer = setInterval(() => updateCurrentPairingLink(token), 5000);
 }
+
+function refreshPairingOnResume() {
+  if (document.visibilityState === 'visible' && visitorToken) {
+    loadPairingLinks(visitorToken);
+  }
+}
+
+$('#check-pairing').addEventListener('click', () => {
+  if (visitorToken) loadPairingLinks(visitorToken, true);
+});
+document.addEventListener('visibilitychange', refreshPairingOnResume);
+window.addEventListener('focus', refreshPairingOnResume);
+window.addEventListener('online', refreshPairingOnResume);
 
 function clearQrDisplay() {
   clearInterval(pairingLinksTimer);
