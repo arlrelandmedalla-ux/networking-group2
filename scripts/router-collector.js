@@ -251,25 +251,113 @@ function routerUrl(ipAddress) {
   return `http://${ipAddress}/`;
 }
 
-async function getOrCreateRouterContext(contexts, routerIp, onClose) {
+function singleFlight(pendingOperations, key, operation) {
+  const pending = pendingOperations.get(key);
+  if (pending) return pending;
+
+  let promise;
+  promise = Promise.resolve().then(operation).finally(() => {
+    if (pendingOperations.get(key) === promise) pendingOperations.delete(key);
+  });
+  pendingOperations.set(key, promise);
+  return promise;
+}
+
+async function getOrCreateRouterContext(contexts, routerIp, onClose, options = {}) {
   const existingContext = contexts.get(routerIp);
   if (existingContext) return existingContext;
 
-  const profileDir = path.join(__dirname, '..', '.router-collector-data', routerIp.replace(/[^0-9.]/g, '-'));
-  fs.mkdirSync(profileDir, { recursive: true });
-  const context = await chromium.launchPersistentContext(profileDir, {
-    channel: 'chrome',
-    headless: false
+  const pendingLaunches = options.pendingLaunches || new Map();
+  const profileRoot = options.profileRoot || path.join(__dirname, '..', '.router-collector-data');
+  const launchContext = options.launchContext
+    || ((profileDir, launchOptions) => chromium.launchPersistentContext(profileDir, launchOptions));
+  return singleFlight(pendingLaunches, routerIp, async () => {
+    const profileDir = path.join(profileRoot, routerIp.replace(/[^0-9.]/g, '-'));
+    fs.mkdirSync(profileDir, { recursive: true });
+    const context = await launchContext(profileDir, {
+      channel: 'chrome',
+      headless: false
+    });
+    return rememberRouterContext(contexts, routerIp, context, onClose);
   });
-  return rememberRouterContext(contexts, routerIp, context, onClose);
 }
 
-async function getOrCreateRouterPage(context, routerIp) {
-  const page = context.pages()[0] || await context.newPage();
-  if (page.url() === 'about:blank') {
-    await page.goto(routerUrl(routerIp), { waitUntil: 'domcontentloaded', timeout: 45000 });
+function pageIsOnRouter(page, routerIp) {
+  try {
+    return new URL(page.url()).hostname === routerIp;
+  } catch {
+    return false;
+  }
+}
+
+async function navigateRouterPage(page, routerIp, options = {}) {
+  const pendingNavigations = options.pendingNavigations || new Map();
+  const failedNavigations = options.failedNavigations || new Set();
+  const pending = pendingNavigations.get(routerIp);
+  if (pending) return pending;
+  if (failedNavigations.has(routerIp) && !options.retryFailed) return page;
+  if (pageIsOnRouter(page, routerIp) && (!failedNavigations.has(routerIp) || !options.retryFailed)) {
+    return page;
+  }
+
+  return singleFlight(pendingNavigations, routerIp, async () => {
+    try {
+      await page.goto(routerUrl(routerIp), { waitUntil: 'domcontentloaded', timeout: 45000 });
+      failedNavigations.delete(routerIp);
+      return page;
+    } catch (error) {
+      failedNavigations.add(routerIp);
+      throw error;
+    }
+  });
+}
+
+async function getOrCreateRouterPage(context, routerIp, options = {}) {
+  const pendingPages = options.pendingPages || new Map();
+  const pendingNavigations = options.pendingNavigations || new Map();
+  const failedNavigations = options.failedNavigations || new Set();
+  const page = context.pages()[0] || await singleFlight(
+    pendingPages,
+    routerIp,
+    () => context.newPage()
+  );
+  if (options.navigate !== false) {
+    await navigateRouterPage(page, routerIp, { pendingNavigations, failedNavigations });
   }
   return page;
+}
+
+async function openCollectorRouterWindow(contexts, routerIp, options = {}) {
+  const {
+    activatedRouters,
+    onClose,
+    onNavigationError = (error) => console.error(error.message),
+    pendingLaunches = new Map(),
+    pendingPages = new Map(),
+    pendingNavigations = new Map(),
+    failedNavigations = new Set()
+  } = options;
+  if (activatedRouters) activatedRouters.add(routerIp);
+
+  try {
+    const context = await getOrCreateRouterContext(contexts, routerIp, onClose, { pendingLaunches });
+    const page = await getOrCreateRouterPage(context, routerIp, {
+      pendingPages,
+      pendingNavigations,
+      failedNavigations,
+      navigate: false
+    });
+    await page.bringToFront();
+    navigateRouterPage(page, routerIp, {
+      pendingNavigations,
+      failedNavigations,
+      retryFailed: true
+    }).catch(onNavigationError);
+    return page;
+  } catch (error) {
+    if (!contexts.has(routerIp) && activatedRouters) activatedRouters.delete(routerIp);
+    throw error;
+  }
 }
 
 function rememberRouterContext(contexts, routerIp, context, onClose) {
@@ -318,6 +406,11 @@ async function main() {
   const pairingServers = new Map();
   const processedRefreshRequests = new Map();
   const activatedRouters = new Set();
+  const pendingLaunches = new Map();
+  const pendingPages = new Map();
+  const pendingNavigations = new Map();
+  const failedNavigations = new Set();
+  const pageOptions = { pendingPages, pendingNavigations, failedNavigations };
   let stopping = false;
   process.once('SIGINT', () => { stopping = true; });
   process.once('SIGTERM', () => { stopping = true; });
@@ -344,6 +437,7 @@ async function main() {
           contexts.delete(ipAddress);
           processedRefreshRequests.delete(ipAddress);
           activatedRouters.delete(ipAddress);
+          failedNavigations.delete(ipAddress);
         }
       }
       for (const [ipAddress, pairing] of pairingServers) {
@@ -377,16 +471,15 @@ async function main() {
             areaName: router.areaName,
             allowedOrigin: new URL(baseUrl).origin,
             getSnapshot: () => pairingSnapshots.get(router.ipAddress),
-            openRouterAdmin: async () => {
-              activatedRouters.add(router.ipAddress);
-              const context = await getOrCreateRouterContext(
-                contexts,
-                router.ipAddress,
-                () => activatedRouters.delete(router.ipAddress)
-              );
-              const page = await getOrCreateRouterPage(context, router.ipAddress);
-              await page.bringToFront();
-            },
+            openRouterAdmin: () => openCollectorRouterWindow(contexts, router.ipAddress, {
+              activatedRouters,
+              onClose: () => activatedRouters.delete(router.ipAddress),
+              onNavigationError: (error) => console.error(
+                `${router.areaName} (${router.ipAddress}) router page did not load: ${error.message}`
+              ),
+              pendingLaunches,
+              ...pageOptions
+            }),
             pairDevice: ({ token, deviceId, routerIp }) => requestJson(baseUrl, secret, '/api/collector/pair', {
               method: 'POST',
               body: { token, deviceId, routerIp }
@@ -433,9 +526,10 @@ async function main() {
           const context = await getOrCreateRouterContext(
             contexts,
             router.ipAddress,
-            () => activatedRouters.delete(router.ipAddress)
+            () => activatedRouters.delete(router.ipAddress),
+            { pendingLaunches }
           );
-          const page = await getOrCreateRouterPage(context, router.ipAddress);
+          const page = await getOrCreateRouterPage(context, router.ipAddress, pageOptions);
           const devices = await collectRouterDevices(page, router.ipAddress);
           const result = await requestJson(baseUrl, secret, '/api/collector/snapshot', {
             method: 'POST',
@@ -490,6 +584,8 @@ module.exports = {
   visibleText,
   getOrCreateRouterContext,
   getOrCreateRouterPage,
+  navigateRouterPage,
+  openCollectorRouterWindow,
   openConnectedDevicesCard,
   waitForManualLogin,
   rememberRouterContext

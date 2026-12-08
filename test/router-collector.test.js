@@ -1,4 +1,7 @@
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const test = require('node:test');
 const {
   isTransientRequestError,
@@ -10,7 +13,10 @@ const {
   parseDhcpRows,
   validIpv4,
   visibleText,
+  getOrCreateRouterContext,
   getOrCreateRouterPage,
+  navigateRouterPage,
+  openCollectorRouterWindow,
   openConnectedDevicesCard,
   waitForManualLogin,
   rememberRouterContext
@@ -111,6 +117,127 @@ test('collector opens the router page when a persistent context has no open tabs
     'http://192.168.3.1/',
     { waitUntil: 'domcontentloaded', timeout: 45000 }
   ]]);
+});
+
+test('collector shares one Chrome launch when a router is opened during a scan', async (t) => {
+  const profileRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'qr-router-context-'));
+  t.after(() => fs.rmSync(profileRoot, { recursive: true, force: true }));
+  const contexts = new Map();
+  const pendingLaunches = new Map();
+  let releaseLaunch;
+  let launchCount = 0;
+  const context = {
+    once: (event, handler) => {
+      assert.equal(event, 'close');
+      context.closeHandler = handler;
+    }
+  };
+  const options = {
+    pendingLaunches,
+    profileRoot,
+    launchContext: async (profileDir, launchOptions) => {
+      launchCount += 1;
+      assert.ok(profileDir.startsWith(profileRoot));
+      assert.deepEqual(launchOptions, { channel: 'chrome', headless: false });
+      await new Promise((resolve) => { releaseLaunch = resolve; });
+      return context;
+    }
+  };
+
+  const firstLaunch = getOrCreateRouterContext(contexts, '192.168.2.1', null, options);
+  const secondLaunch = getOrCreateRouterContext(contexts, '192.168.2.1', null, options);
+  await new Promise(setImmediate);
+  assert.equal(launchCount, 1);
+  releaseLaunch();
+  const [firstContext, secondContext] = await Promise.all([firstLaunch, secondLaunch]);
+  assert.equal(firstContext, context);
+  assert.equal(secondContext, context);
+  assert.equal(contexts.get('192.168.2.1'), context);
+});
+
+test('collector creates only one router tab for concurrent requests', async () => {
+  let releasePage;
+  let pageCreations = 0;
+  const page = { url: () => 'about:blank' };
+  const context = {
+    pages: () => [],
+    newPage: async () => {
+      pageCreations += 1;
+      await new Promise((resolve) => { releasePage = resolve; });
+      return page;
+    }
+  };
+  const options = { pendingPages: new Map(), navigate: false };
+  const firstPage = getOrCreateRouterPage(context, '192.168.3.1', options);
+  const secondPage = getOrCreateRouterPage(context, '192.168.3.1', options);
+
+  await new Promise(setImmediate);
+  assert.equal(pageCreations, 1);
+  releasePage();
+  const [first, second] = await Promise.all([firstPage, secondPage]);
+  assert.equal(first, page);
+  assert.equal(second, page);
+});
+
+test('collector shows the Chrome window before slow router navigation finishes', async () => {
+  let releaseNavigation;
+  let navigationStarted = false;
+  let navigationFinished = false;
+  let broughtToFront = false;
+  const page = {
+    url: () => 'about:blank',
+    goto: async () => {
+      navigationStarted = true;
+      await new Promise((resolve) => { releaseNavigation = resolve; });
+      navigationFinished = true;
+    },
+    bringToFront: async () => { broughtToFront = true; }
+  };
+  const routerIp = '192.168.2.1';
+  const contexts = new Map([[routerIp, {
+    pages: () => [],
+    newPage: async () => page
+  }]]);
+  const options = {
+    activatedRouters: new Set(),
+    pendingLaunches: new Map(),
+    pendingPages: new Map(),
+    pendingNavigations: new Map(),
+    failedNavigations: new Set()
+  };
+
+  assert.equal(await openCollectorRouterWindow(contexts, routerIp, options), page);
+  await new Promise(setImmediate);
+  assert.equal(options.activatedRouters.has(routerIp), true);
+  assert.equal(broughtToFront, true);
+  assert.equal(navigationStarted, true);
+  assert.equal(navigationFinished, false);
+  releaseNavigation();
+  await new Promise(setImmediate);
+  assert.equal(navigationFinished, true);
+});
+
+test('collector retries a failed router navigation on a later explicit open', async () => {
+  let pageUrl = 'about:blank';
+  let navigations = 0;
+  const routerIp = '192.168.3.1';
+  const page = {
+    url: () => pageUrl,
+    goto: async () => {
+      navigations += 1;
+      pageUrl = `http://${routerIp}/`;
+      if (navigations === 1) throw new Error('Router did not respond.');
+    }
+  };
+  const options = { pendingNavigations: new Map(), failedNavigations: new Set() };
+
+  await assert.rejects(navigateRouterPage(page, routerIp, options), /Router did not respond/);
+  assert.equal(options.failedNavigations.has(routerIp), true);
+  assert.equal(await navigateRouterPage(page, routerIp, options), page);
+  assert.equal(navigations, 1);
+  assert.equal(await navigateRouterPage(page, routerIp, { ...options, retryFailed: true }), page);
+  assert.equal(options.failedNavigations.has(routerIp), false);
+  assert.equal(navigations, 2);
 });
 
 test('collector waits for router menu items that appear after navigation', async () => {

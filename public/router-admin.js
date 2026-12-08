@@ -1,12 +1,25 @@
-async function openRouterAdminWindow(ipAddress, pairingUrl, fetchImpl = (...args) => fetch(...args)) {
+async function openRouterAdminWindow(ipAddress, pairingUrl, fetchImpl = (...args) => fetch(...args), timeoutMs = 15000) {
   if (!pairingUrl) {
     throw new Error(`The collector has no local connection for ${ipAddress}. Run "npm run collector:install-startup" once on the laptop; npm run dev is not needed.`);
   }
-  const response = await fetchImpl(`${pairingUrl}/open-admin`, {
-    method: 'POST',
-    cache: 'no-store',
-    credentials: 'omit'
-  });
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  let response;
+  try {
+    response = await fetchImpl(`${pairingUrl}/open-admin`, {
+      method: 'POST',
+      cache: 'no-store',
+      credentials: 'omit',
+      signal: controller.signal
+    });
+  } catch (error) {
+    if (controller.signal.aborted) {
+      throw new Error(`Timed out waiting for the router collector to open Chrome for ${ipAddress}. Check that the collector is running.`);
+    }
+    throw new Error(`Could not connect to the local router collector: ${error.message}`);
+  } finally {
+    clearTimeout(timeout);
+  }
   let result;
   try {
     result = await response.json();

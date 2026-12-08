@@ -14,14 +14,18 @@ test('focuses the collector-managed router window', async () => {
   });
 
   assert.equal(didOpen, true);
-  assert.deepEqual(calls, [[
-    'http://192.168.2.100:3180/open-admin',
-    {
-      method: 'POST',
-      cache: 'no-store',
-      credentials: 'omit'
-    }
-  ]]);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], 'http://192.168.2.100:3180/open-admin');
+  assert.deepEqual({
+    method: calls[0][1].method,
+    cache: calls[0][1].cache,
+    credentials: calls[0][1].credentials
+  }, {
+    method: 'POST',
+    cache: 'no-store',
+    credentials: 'omit'
+  });
+  assert.ok(calls[0][1].signal instanceof AbortSignal);
 });
 
 test('reports when the collector cannot open its router window', async () => {
@@ -39,5 +43,19 @@ test('reports when no collector pairing endpoint is available', async () => {
   await assert.rejects(
     openRouterAdminWindow('192.168.3.1', null),
     /collector has no local connection/
+  );
+});
+
+test('reports when the collector does not respond promptly', async () => {
+  await assert.rejects(
+    openRouterAdminWindow(
+      '192.168.3.1',
+      'http://192.168.3.100:3180',
+      (_url, { signal }) => new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+      }),
+      1
+    ),
+    /Timed out waiting for the router collector/
   );
 });

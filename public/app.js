@@ -702,9 +702,12 @@ async function loadRouters() {
     routerLink.title = 'Open this router in the collector-managed Chrome window';
     routerLink.addEventListener('click', async (event) => {
       event.preventDefault();
+      if (routerLink.getAttribute('aria-busy') === 'true') return;
+      const message = $('#router-message');
+      routerLink.setAttribute('aria-busy', 'true');
+      message.textContent = `Opening Chrome window for ${router.areaName}...`;
       try {
         await window.RouterAdmin.openRouterAdminWindow(router.ipAddress, router.pairingUrl);
-        const message = $('#router-message');
         message.textContent = `Collector Chrome window opened for ${router.areaName}. Requesting a fresh scan...`;
         api('/api/admin/collector/refresh', {
           method: 'POST',
@@ -715,7 +718,9 @@ async function loadRouters() {
           message.textContent = `Collector Chrome window opened for ${router.areaName}, but the fresh scan request failed: ${error.message}`;
         });
       } catch (error) {
-        $('#router-message').textContent = `Could not open the collector Chrome window for ${router.areaName}: ${error.message}`;
+        message.textContent = `Could not open the collector Chrome window for ${router.areaName}: ${error.message}`;
+      } finally {
+        routerLink.removeAttribute('aria-busy');
       }
     });
     strong.append(routerLink);
