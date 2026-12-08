@@ -3,79 +3,187 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>QR Area Tracker</title>
+  <meta name="theme-color" content="#07111f">
+  <meta name="description" content="GatePass visitor access and check-in portal.">
+  <title>GatePass | Visitor Portal</title>
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
+  <div class="ambient-backdrop" aria-hidden="true">
+    <div class="ambient-orbit ambient-orbit-cyan"><span></span></div>
+    <div class="ambient-orbit ambient-orbit-violet"><span></span></div>
+    <div class="ambient-qr ambient-qr-top">
+      <svg viewBox="0 0 64 64">
+        <g fill="currentColor">
+          <path d="M6 6h20v20H6zM10 10v12h12V10z" fill-rule="evenodd"></path>
+          <path d="M38 6h20v20H38zM42 10v12h12V10z" fill-rule="evenodd"></path>
+          <path d="M6 38h20v20H6zM10 42v12h12V42z" fill-rule="evenodd"></path>
+          <path d="M32 6h4v4h-4zM30 14h6v4h-6zM32 22h4v8h-4zM28 30h6v4h-6zM38 30h4v8h-4zM48 30h4v6h-4zM56 30h4v4h-4zM30 38h4v6h-4zM38 42h6v4h-6zM48 40h4v8h-4zM28 48h6v4h-6zM36 52h8v6h-8zM54 50h6v4h-6z"></path>
+        </g>
+      </svg>
+    </div>
+    <div class="ambient-qr ambient-qr-bottom">
+      <svg viewBox="0 0 64 64">
+        <g fill="currentColor">
+          <path d="M6 6h20v20H6zM10 10v12h12V10z" fill-rule="evenodd"></path>
+          <path d="M38 6h20v20H38zM42 10v12h12V10z" fill-rule="evenodd"></path>
+          <path d="M6 38h20v20H6zM10 42v12h12V42z" fill-rule="evenodd"></path>
+          <path d="M32 6h4v4h-4zM30 14h6v4h-6zM32 22h4v8h-4zM28 30h6v4h-6zM38 30h4v8h-4zM48 30h4v6h-4zM56 30h4v4h-4zM30 38h4v6h-4zM38 42h6v4h-6zM48 40h4v8h-4zM28 48h6v4h-6zM36 52h8v6h-8zM54 50h6v4h-6z"></path>
+        </g>
+      </svg>
+    </div>
+  </div>
   <header class="topbar">
-    <h1>QR Area Tracker</h1>
+    <a class="brand" href="/" aria-label="GatePass home">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 32 32">
+          <path d="M5 8.5 16 3l11 5.5v15L16 29 5 23.5z"></path>
+          <path d="M12 12h8v8h-8zM8.5 12v8M23.5 12v8"></path>
+        </svg>
+      </span>
+      <span class="brand-name">GatePass</span>
+    </a>
+    <div id="portal-context" class="topbar-note"><span class="status-pulse"></span> VISITOR ACCESS PORTAL</div>
   </header>
 
   <main>
-    <section id="user-view" class="view">
-      <div id="welcome-card" class="card user-card">
-        <p class="eyebrow">Welcome</p>
-        <h2>Continue with your email</h2>
-        <p class="muted">Enter your email to continue. You can get your QR code without connecting to a configured router; router Wi-Fi is only needed for automatic area tracking and pairing.</p>
-        <form id="email-form">
-          <label for="email">Email address</label>
-          <input id="email" name="email" type="email" maxlength="254" autocomplete="email" required placeholder="you@example.com">
-          <button class="primary" type="submit">Continue</button>
-        </form>
-        <p id="email-message" class="message" role="alert"></p>
-      </div>
-      <div id="registration-card" class="card user-card hidden">
-        <p class="eyebrow">Visitor registration</p>
-        <h2>Get your area QR code</h2>
-        <p class="muted">Enter your name to register. Show your QR code to the admin for time in and time out.</p>
-        <form id="register-form">
-          <label for="name">Your name</label>
-          <input id="name" name="name" maxlength="100" required placeholder="e.g. Alex Rivera">
-          <button class="primary" type="submit">Generate QR code</button>
-        </form>
-        <div id="qr-result" class="qr-result hidden">
-          <img id="qr-image" alt="Your daily area QR code">
-          <p id="qr-caption"></p>
-          <div id="pairing-section" class="pairing-section hidden">
-            <p class="muted">The first detected phone is connected automatically. Keep this visitor QR page open while moving between routers; new router device IDs are linked automatically. This account can be used in only one browser at a time until midnight. Another phone or computer using this email will be blocked.</p>
-            <div id="pairing-links" class="pairing-links"></div>
-            <p id="pairing-message" class="message" role="status"></p>
+    <section id="user-view" class="view auth-view">
+      <div class="auth-stage">
+        <div class="auth-copy">
+          <p class="eyebrow"><span class="eyebrow-light"></span> GATEPASS · VISITOR PORTAL</p>
+          <h2>Walk in.<br><span class="gradient-text">Check in.</span></h2>
+          <p class="auth-intro">A smoother way to manage every visit. Get your daily GatePass QR, show it at check-in, and keep your visit history in one place.</p>
+          <div class="auth-benefits">
+            <div class="benefit-item"><span class="benefit-icon">01</span><span><strong>One daily pass</strong><small>Your QR and visitor ID stay the same all day.</small></span></div>
+            <div class="benefit-item"><span class="benefit-icon">02</span><span><strong>Quick check-in</strong><small>Show your pass to staff when you arrive or leave.</small></span></div>
+            <div class="benefit-item"><span class="benefit-icon">03</span><span><strong>Area awareness</strong><small>Optional router pairing can show your current area.</small></span></div>
           </div>
-          <a id="download-qr" class="secondary download-button" href="#" download>
-            <svg class="download-icon" viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M12 3v12m0 0 5-5m-5 5-5-5M4 19v2h16v-2"></path>
-            </svg>
-            <span>Download QR code</span>
-          </a>
-          <button id="done-button" class="secondary done-button" type="button">Done</button>
+          <div class="pass-visual" aria-hidden="true">
+            <div class="pass-orbit pass-orbit-one"></div>
+            <div class="pass-orbit pass-orbit-two"></div>
+            <div class="pass-glow"></div>
+            <div class="pass-card">
+              <div class="pass-card-top"><span class="pass-card-brand"><span class="mini-mark">G</span> GatePass</span><span class="pass-status"><span></span> DAILY PASS</span></div>
+              <div class="pass-card-main"><span class="pass-card-label">VISITOR ACCESS</span><strong>Welcome in.</strong><span class="pass-card-lines"></span></div>
+              <div class="pass-card-bottom"><span>VALID FOR TODAY</span><span class="pass-card-code">GP · 01</span></div>
+            </div>
+            <span class="float-chip chip-top">✦ &nbsp; SIMPLE CHECK-IN</span>
+            <span class="float-chip chip-bottom"><span class="status-pulse"></span> YOUR PASS, READY</span>
+          </div>
         </div>
-        <p id="user-message" class="message" role="status"></p>
+
+        <div class="auth-forms">
+          <div id="welcome-screen" class="card auth-card welcome-screen">
+            <span class="auth-card-icon" aria-hidden="true">
+              <svg viewBox="0 0 32 32"><path d="M5 8.5 16 3l11 5.5v15L16 29 5 23.5z"></path><path d="M12 12h8v8h-8zM8.5 12v8M23.5 12v8"></path></svg>
+            </span>
+            <p class="eyebrow">WELCOME TO GATEPASS</p>
+            <h2>Ready for your visit?</h2>
+            <p class="muted">Get started to open today's GatePass or create your daily visitor pass.</p>
+            <div class="welcome-steps">
+              <div><span>01</span><strong>Continue with your email</strong></div>
+              <div><span>02</span><strong>Show your pass at check-in</strong></div>
+            </div>
+            <button id="welcome-next" class="primary" type="button">Next <span aria-hidden="true">→</span></button>
+            <p class="auth-footnote"><span class="lock-mark" aria-hidden="true">◆</span> Daily QR access · Secure check-in</p>
+          </div>
+
+          <div id="welcome-card" class="card user-card auth-card hidden">
+            <span class="auth-card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M4 7.5A2.5 2.5 0 0 1 6.5 5h11A2.5 2.5 0 0 1 20 7.5v9a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5z"></path><path d="m5 7 7 5 7-5"></path></svg>
+            </span>
+            <p class="eyebrow">VISITOR SIGN IN</p>
+            <h2>Sign in to GatePass</h2>
+            <p class="muted">Enter the email you use for GatePass to open today's pass or create one.</p>
+            <form id="email-form">
+              <label for="email">Email address</label>
+              <input id="email" name="email" type="email" maxlength="254" autocomplete="email" required placeholder="you@example.com">
+              <button class="primary" type="submit">Continue <span aria-hidden="true">→</span></button>
+            </form>
+            <p id="email-message" class="message" role="alert"></p>
+            <button id="welcome-back" class="link-button" type="button">← Back to welcome</button>
+            <p class="auth-footnote"><span class="lock-mark" aria-hidden="true">◆</span> Daily QR access · Secure check-in</p>
+          </div>
+
+          <div id="registration-card" class="card user-card auth-card hidden">
+            <span class="auth-card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M5 4h14v16H5z"></path><path d="M8 8h3v3H8zM14 8h2M14 11h2M8 14h2M13 14h3M8 17h8"></path></svg>
+            </span>
+            <p class="eyebrow">YOUR DAILY PASS</p>
+            <h2>Get your GatePass</h2>
+            <p class="muted">Add your name to create today's QR pass. Use the same email to return to this pass later today.</p>
+            <form id="register-form">
+              <label for="name">Your name</label>
+              <input id="name" name="name" maxlength="100" required placeholder="e.g. Alex Rivera">
+              <button class="primary" type="submit">Create today's pass <span aria-hidden="true">→</span></button>
+            </form>
+            <div id="qr-result" class="qr-result hidden">
+              <div class="pass-ready-label"><span class="status-pulse"></span> YOUR GATEPASS IS READY</div>
+              <img id="qr-image" alt="Your daily GatePass QR code">
+              <p id="qr-caption"></p>
+              <div id="pairing-section" class="pairing-section hidden">
+                <p class="muted">The first detected phone is connected automatically. Keep this visitor QR page open while moving between routers; new router device IDs are linked automatically. This account can be used in only one browser at a time until midnight. Another phone or computer using this email will be blocked.</p>
+                <div id="pairing-links" class="pairing-links"></div>
+                <p id="pairing-message" class="message" role="status"></p>
+              </div>
+              <a id="download-qr" class="secondary download-button" href="#" download>
+                <svg class="download-icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M12 3v12m0 0 5-5m-5 5-5-5M4 19v2h16v-2"></path>
+                </svg>
+                <span>Download GatePass QR</span>
+              </a>
+              <button id="done-button" class="secondary done-button" type="button">Done</button>
+            </div>
+            <p id="user-message" class="message" role="status"></p>
+            <p class="auth-footnote"><span class="lock-mark" aria-hidden="true">◆</span> Daily QR access · Secure check-in</p>
+          </div>
+        </div>
       </div>
     </section>
 
     <section id="admin-view" class="view hidden">
-      <div id="login-card" class="card narrow">
-        <p class="eyebrow">Restricted access</p><h2>Admin login</h2>
-        <form id="login-form">
-          <label for="admin-email">Email address</label><input id="admin-email" type="email" readonly autocomplete="username">
-          <label for="password">Password</label>
-          <div class="password-field">
-            <input id="password" type="password" required autocomplete="current-password">
-            <button id="toggle-password" class="password-toggle" type="button" aria-label="Show password" aria-pressed="false">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M2.5 12s3.4-6 9.5-6 9.5 6 9.5 6-3.4 6-9.5 6-9.5-6-9.5-6Z"></path>
-                <circle cx="12" cy="12" r="2.5"></circle>
-                <path class="eye-slash hidden" d="m4 4 16 16"></path>
-              </svg>
-            </button>
+      <div id="admin-login-stage" class="auth-stage admin-auth-stage">
+        <div class="auth-copy">
+          <p class="eyebrow"><span class="eyebrow-light"></span> GATEPASS · STAFF ACCESS</p>
+          <h2>Every visit,<br><span class="gradient-text">in view.</span></h2>
+          <p class="auth-intro">A focused workspace for visitor check-ins, area tracking, and daily records.</p>
+          <div class="auth-benefits">
+            <div class="benefit-item"><span class="benefit-icon">01</span><span><strong>Visitor check-in</strong><small>Scan a pass to record arrival and departure.</small></span></div>
+            <div class="benefit-item"><span class="benefit-icon">02</span><span><strong>Live area view</strong><small>Review connected devices across configured areas.</small></span></div>
+            <div class="benefit-item"><span class="benefit-icon">03</span><span><strong>Daily records</strong><small>Find and manage visit history in one place.</small></span></div>
           </div>
-          <button class="primary" type="submit">Sign in</button>
-        </form><p id="login-message" class="message" role="alert"></p>
+          <div class="admin-orbit" aria-hidden="true"><div class="admin-orbit-ring"></div><div class="admin-shield"><svg viewBox="0 0 64 64"><path d="M32 6 51 14v15c0 13-7.7 23.2-19 29C20.7 52.2 13 42 13 29V14z"></path><path d="m23 32 6 6 13-14"></path></svg></div><span class="admin-orbit-dot"></span></div>
+        </div>
+        <div id="login-card" class="card narrow auth-card admin-login-card">
+          <span class="auth-card-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M6 10V7a6 6 0 0 1 12 0v3"></path><rect x="4" y="10" width="16" height="11" rx="2"></rect><path d="M12 14v3"></path></svg>
+          </span>
+          <p class="eyebrow">RESTRICTED ACCESS</p>
+          <h2>Admin sign in</h2>
+          <p class="muted">Sign in to manage GatePass check-ins, tracking, and records.</p>
+          <form id="login-form">
+            <label for="admin-email">Email address</label><input id="admin-email" type="email" readonly autocomplete="username">
+            <label for="password">Password</label>
+            <div class="password-field">
+              <input id="password" type="password" required autocomplete="current-password">
+              <button id="toggle-password" class="password-toggle" type="button" aria-label="Show password" aria-pressed="false">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M2.5 12s3.4-6 9.5-6 9.5 6 9.5 6-3.4 6-9.5 6-9.5-6-9.5-6Z"></path>
+                  <circle cx="12" cy="12" r="2.5"></circle>
+                  <path class="eye-slash hidden" d="m4 4 16 16"></path>
+                </svg>
+              </button>
+            </div>
+            <button class="primary" type="submit">Sign in securely <span aria-hidden="true">→</span></button>
+          </form>
+          <p id="login-message" class="message" role="alert"></p>
+          <p class="auth-footnote"><span class="lock-mark" aria-hidden="true">◆</span> Authorized GatePass administrators only</p>
+        </div>
       </div>
       <div id="dashboard" class="hidden">
         <div class="admin-layout">
           <aside class="admin-sidebar">
-            <p class="sidebar-title">Admin</p>
+            <p class="sidebar-title">GatePass Admin</p>
             <button class="side-nav active" data-panel="home-panel">⌂ <span>Home</span></button>
             <button class="side-nav" data-panel="tracking-panel">◷ <span>Tracking</span></button>
             <button class="side-nav" data-panel="scanner-panel">▣ <span>Scanner</span></button>

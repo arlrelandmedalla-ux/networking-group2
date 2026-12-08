@@ -93,6 +93,17 @@ function clearVisitorSession() {
   }
 }
 
+function showVisitorWelcome() {
+  $('#welcome-screen').classList.remove('hidden');
+  $('#welcome-card').classList.add('hidden');
+}
+
+function showVisitorLogin() {
+  $('#welcome-screen').classList.add('hidden');
+  $('#welcome-card').classList.remove('hidden');
+  $('#email').focus();
+}
+
 function restoreVisitorSession() {
   let savedSession;
   try {
@@ -100,6 +111,7 @@ function restoreVisitorSession() {
     if (!savedSession) return;
   } catch (error) {
     const clearError = clearVisitorSession();
+    showVisitorLogin();
     $('#email-message').textContent = `Could not restore your visitor session: ${error.message}${clearError ? ` ${clearError}` : ''}`;
     return;
   }
@@ -123,6 +135,7 @@ function restoreVisitorSession() {
     ));
   if (!validSession) {
     const clearError = clearVisitorSession();
+    showVisitorLogin();
     $('#email-message').textContent = `The saved visitor session is invalid.${clearError ? ` ${clearError}` : ''}`;
     return;
   }
@@ -131,6 +144,7 @@ function restoreVisitorSession() {
   pairedDeviceIds = new Set(savedPairingIds || []);
   visitorRegistration = registration;
   $('#email').value = visitorEmail;
+  $('#welcome-screen').classList.add('hidden');
   $('#welcome-card').classList.add('hidden');
   $('#registration-card').classList.remove('hidden');
   if (!registration) {
@@ -227,6 +241,8 @@ $('#email-form').addEventListener('submit', async (event) => {
     if (result.requiresPassword) {
       clearVisitorSession();
       visitorEmail = '';
+      $('#portal-context').innerHTML = '<span class="status-pulse"></span> STAFF ACCESS PORTAL';
+      document.title = 'GatePass | Admin Login';
       $('#user-view').classList.add('hidden');
       $('#admin-view').classList.remove('hidden');
       $('#admin-email').value = email;
@@ -260,6 +276,15 @@ $('#email-form').addEventListener('submit', async (event) => {
     continueButton.textContent = continueLabel;
     form.removeAttribute('aria-busy');
   }
+});
+
+$('#welcome-next').addEventListener('click', () => {
+  $('#email-message').textContent = '';
+  showVisitorLogin();
+});
+$('#welcome-back').addEventListener('click', () => {
+  $('#email-message').textContent = '';
+  showVisitorWelcome();
 });
 
 $('#toggle-password').addEventListener('click', () => {
@@ -535,7 +560,7 @@ function rejectVisitorSession(message) {
   const clearError = clearVisitorSession();
   clearQrDisplay();
   $('#registration-card').classList.add('hidden');
-  $('#welcome-card').classList.remove('hidden');
+  showVisitorLogin();
   $('#email').value = visitorEmail || $('#email').value;
   $('#name').value = '';
   $('#email-message').textContent = `${message}${clearError ? ` ${clearError}` : ''}`;
@@ -549,7 +574,7 @@ function expireDailyQr(message = 'Your QR code expired at midnight. Re-enter you
   const clearError = clearVisitorSession();
   clearQrDisplay();
   $('#registration-card').classList.add('hidden');
-  $('#welcome-card').classList.remove('hidden');
+  showVisitorLogin();
   $('#email').value = visitorEmail;
   $('#name').value = '';
   $('#email-message').textContent = `${message}${clearError ? ` ${clearError}` : ''}`;
@@ -571,10 +596,14 @@ $('#done-button').addEventListener('click', () => {
   const clearError = clearVisitorSession();
   clearQrDisplay();
   $('#registration-card').classList.add('hidden');
-  $('#welcome-card').classList.remove('hidden');
+  if (clearError) {
+    showVisitorLogin();
+    $('#email-message').textContent = clearError;
+  } else {
+    showVisitorWelcome();
+  }
   $('#email').value = '';
   $('#name').value = '';
-  $('#email-message').textContent = clearError;
 });
 
 const routerDraftKey = 'qr-area-tracker.router-draft';
@@ -799,9 +828,11 @@ async function showDashboard() {
   visitorEmail = '';
   clearVisitorSession();
   clearQrDisplay();
+  $('#portal-context').innerHTML = '<span class="status-pulse"></span> ADMIN CONTROL CENTER';
+  document.title = 'GatePass | Admin Dashboard';
   $('#user-view').classList.add('hidden');
   $('#admin-view').classList.remove('hidden');
-  $('#login-card').classList.add('hidden');
+  $('#admin-login-stage').classList.add('hidden');
   $('#dashboard').classList.remove('hidden');
   await loadRouters();
   await loadActiveUsers();
