@@ -10,6 +10,9 @@ const ipv4Pattern = /\b(?:\d{1,3}\.){3}\d{1,3}\b/;
 const macPattern = /\b(?:[a-f0-9]{2}[:-]){5}[a-f0-9]{2}\b/i;
 const MENU_ITEM_WAIT_MS = 10000;
 const MENU_ITEM_POLL_MS = 100;
+const DHCP_LEASE_CACHE_MS = 15000;
+const MENU_SETTLE_DELAY_MS = 250;
+const dhcpLeaseCacheByPage = new WeakMap();
 
 function getPageFrames(page) {
   return typeof page.frames === 'function' ? page.frames() : [page];
@@ -112,7 +115,7 @@ async function visibleText(page, text) {
 async function clickMenuPath(page, labels) {
   for (const label of labels) {
     await (await visibleText(page, label)).click({ timeout: 10000 });
-    await page.waitForTimeout(500);
+    await page.waitForTimeout(MENU_SETTLE_DELAY_MS);
   }
 }
 
@@ -123,7 +126,7 @@ async function openConnectedDevicesCard(page) {
         .filter({ hasText: 'Connected Devices' })
         .first();
       if (await card.count() && await card.isVisible()) {
-        await card.click({ timeout: 10000 }).catch(() => {});
+        await card.click({ timeout: 10000 });
         return true;
       }
     }
@@ -133,6 +136,11 @@ async function openConnectedDevicesCard(page) {
     await clickMenuPath(page, ['Basic']);
     await clickConnectedDevicesCard();
   }
+}
+
+async function returnToBasicConnectedDevices(page) {
+  await clickMenuPath(page, ['Basic']);
+  await openConnectedDevicesCard(page);
 }
 
 async function waitForManualLogin(page, routerIp) {
@@ -177,10 +185,8 @@ async function readTableRows(page) {
 }
 
 async function collectRouterDevices(page, routerIp) {
-  await page.reload({ waitUntil: 'domcontentloaded' });
   await waitForManualLogin(page, routerIp);
-  await page.waitForTimeout(1500);
-
+  await clickMenuPath(page, ['Basic']);
   await openConnectedDevicesCard(page);
   const activeRows = await readTableRows(page);
   const activeText = (await Promise.all(getPageFrames(page)
@@ -192,14 +198,31 @@ async function collectRouterDevices(page, routerIp) {
   }
 
   if (!activeRowsWithIp.length) return [];
-  await clickMenuPath(page, ['Advanced', 'Network', 'DHCP Server']);
-  const leaseRows = await readTableRows(page);
-  const leases = parseDhcpRows(leaseRows);
-  const devices = parseConnectedRows(activeRowsWithIp, leases, process.env.COLLECTOR_SECRET);
-  if (!devices.length) {
-    throw new Error(`No active-device rows on router ${routerIp} matched a DHCP lease; snapshot was not sent.`);
+  let leaseCache = dhcpLeaseCacheByPage.get(page);
+  const activeIps = activeRowsWithIp
+    .map((cells) => cells.join(' ').match(ipv4Pattern)?.[0])
+    .filter(Boolean);
+  const shouldRefreshLeases = !leaseCache
+    || Date.now() - leaseCache.updatedAt >= DHCP_LEASE_CACHE_MS
+    || activeIps.some((ipAddress) => !leaseCache.leases.has(ipAddress));
+  let returnToConnectedDevices = false;
+  try {
+    if (shouldRefreshLeases) {
+      returnToConnectedDevices = true;
+      await clickMenuPath(page, ['Advanced', 'Network', 'DHCP Server']);
+      const leaseRows = await readTableRows(page);
+      leaseCache = { leases: parseDhcpRows(leaseRows), updatedAt: Date.now() };
+      dhcpLeaseCacheByPage.set(page, leaseCache);
+    }
+
+    const devices = parseConnectedRows(activeRowsWithIp, leaseCache.leases, process.env.COLLECTOR_SECRET);
+    if (!devices.length) {
+      throw new Error(`No active-device rows on router ${routerIp} matched a DHCP lease; snapshot was not sent.`);
+    }
+    return devices;
+  } finally {
+    if (returnToConnectedDevices) await returnToBasicConnectedDevices(page);
   }
-  return devices;
 }
 
 async function requestJson(baseUrl, secret, route, options = {}) {
@@ -582,6 +605,7 @@ module.exports = {
   parseDhcpRows,
   validIpv4,
   visibleText,
+  collectRouterDevices,
   getOrCreateRouterContext,
   getOrCreateRouterPage,
   navigateRouterPage,

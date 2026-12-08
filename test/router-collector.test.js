@@ -13,6 +13,7 @@ const {
   parseDhcpRows,
   validIpv4,
   visibleText,
+  collectRouterDevices,
   getOrCreateRouterContext,
   getOrCreateRouterPage,
   navigateRouterPage,
@@ -105,6 +106,7 @@ test('collector opens the router page when a persistent context has no open tabs
   const navigations = [];
   const page = {
     url: () => 'about:blank',
+    waitForTimeout: async () => {},
     goto: async (...args) => navigations.push(args)
   };
   const context = {
@@ -263,6 +265,87 @@ test('collector waits for router menu items that appear after navigation', async
   assert.ok(await visibleText(page, 'Network'));
   assert.equal(menuSearches, 3);
   assert.equal(waits, 2);
+});
+
+test('collector updates connected devices without reloading and leaves the router on Basic', async () => {
+  const originalSecret = process.env.COLLECTOR_SECRET;
+  process.env.COLLECTOR_SECRET = 'a-secure-collector-secret-that-is-long-enough';
+  let view = 'basic';
+  let menuLabel = '';
+  let connectedRows = [['Phone', '192.168.2.102', 'Wireless']];
+  let dhcpRows = [['Phone', '02-00-00-00-00-01', '192.168.2.102']];
+  let advancedVisits = 0;
+  const menuSelector = 'li, a, button, [role="button"], [role="menuitem"], tr, td, th, [role="row"], [role="cell"], div, span';
+  const page = {
+    frames: () => [page],
+    reload: async () => { throw new Error('The collector must not reload the router page.'); },
+    waitForTimeout: async () => {},
+    getByText: () => {
+      const card = {
+        filter: () => card,
+        first: () => card,
+        count: async () => Number(view === 'basic'),
+        isVisible: async () => view === 'basic',
+        click: async () => { view = 'connected'; }
+      };
+      return card;
+    },
+    locator: (selector) => {
+      if (selector.startsWith('#lgPwd')) {
+        return { count: async () => 0 };
+      }
+      if (selector === 'tr, [role="row"], li') {
+        return {
+          evaluateAll: async () => view === 'dhcp' ? dhcpRows : view === 'connected' ? connectedRows : []
+        };
+      }
+      if (selector === 'body') {
+        return { innerText: async () => view === 'connected' ? 'Connected Devices 1' : '' };
+      }
+      assert.equal(selector, menuSelector);
+      return {
+        evaluateAll: async (_callback, expected) => {
+          menuLabel = expected;
+          return [0];
+        },
+        nth: () => ({
+          isVisible: async () => true,
+          click: async () => {
+            if (menuLabel === 'Basic') view = 'basic';
+            if (menuLabel === 'Advanced') {
+              advancedVisits += 1;
+              view = 'advanced';
+            }
+            if (menuLabel === 'Network') view = 'network';
+            if (menuLabel === 'DHCP Server') view = 'dhcp';
+          }
+        })
+      };
+    }
+  };
+
+  try {
+    const first = await collectRouterDevices(page, '192.168.2.1');
+    assert.equal(first.length, 1);
+    assert.equal(view, 'connected');
+
+    await collectRouterDevices(page, '192.168.2.1');
+    assert.equal(advancedVisits, 1);
+    assert.equal(view, 'connected');
+
+    connectedRows = [['New Phone', '192.168.2.103', 'Wireless']];
+    dhcpRows = [
+      ['Phone', '02-00-00-00-00-01', '192.168.2.102'],
+      ['New Phone', '02-00-00-00-00-02', '192.168.2.103']
+    ];
+    const updated = await collectRouterDevices(page, '192.168.2.1');
+    assert.equal(updated[0].deviceName, 'New Phone');
+    assert.equal(advancedVisits, 2);
+    assert.equal(view, 'connected');
+  } finally {
+    if (originalSecret === undefined) delete process.env.COLLECTOR_SECRET;
+    else process.env.COLLECTOR_SECRET = originalSecret;
+  }
 });
 
 test('collector removes closed browser contexts so it can relaunch them', () => {
