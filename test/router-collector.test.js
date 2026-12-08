@@ -117,8 +117,23 @@ test('collector opens the router page when a persistent context has no open tabs
   assert.equal(await getOrCreateRouterPage(context, '192.168.3.1'), page);
   assert.deepEqual(navigations, [[
     'http://192.168.3.1/',
-    { waitUntil: 'domcontentloaded', timeout: 45000 }
+    { waitUntil: 'commit', timeout: 15000 }
   ]]);
+});
+
+test('collector focuses a router tab without waiting for its menu to load', async () => {
+  const routerIp = '192.168.3.1';
+  const page = { url: () => `http://${routerIp}/` };
+  page.frames = () => [page];
+  page.locator = () => ({
+    innerText: async () => { throw new Error('Opening a router should not wait for the menu.'); }
+  });
+  const context = {
+    pages: () => [page],
+    newPage: async () => { throw new Error('Should reuse the router tab.'); }
+  };
+
+  assert.equal(await getOrCreateRouterPage(context, routerIp, { navigate: false }), page);
 });
 
 test('collector selects a restored router tab that has the admin menu', async () => {
@@ -206,14 +221,19 @@ test('collector shows the Chrome window before slow router navigation finishes',
   let navigationStarted = false;
   let navigationFinished = false;
   let broughtToFront = false;
+  const actionOrder = [];
   const page = {
     url: () => 'about:blank',
     goto: async () => {
       navigationStarted = true;
+      actionOrder.push('navigate');
       await new Promise((resolve) => { releaseNavigation = resolve; });
       navigationFinished = true;
     },
-    bringToFront: async () => { broughtToFront = true; }
+    bringToFront: async () => {
+      broughtToFront = true;
+      actionOrder.push('focus');
+    }
   };
   const routerIp = '192.168.2.1';
   const contexts = new Map([[routerIp, {
@@ -234,6 +254,7 @@ test('collector shows the Chrome window before slow router navigation finishes',
   assert.equal(broughtToFront, true);
   assert.equal(navigationStarted, true);
   assert.equal(navigationFinished, false);
+  assert.deepEqual(actionOrder, ['navigate', 'focus']);
   releaseNavigation();
   await new Promise(setImmediate);
   assert.equal(navigationFinished, true);

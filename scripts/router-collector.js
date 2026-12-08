@@ -350,7 +350,7 @@ async function navigateRouterPage(page, routerIp, options = {}) {
 
   return singleFlight(pendingNavigations, routerIp, async () => {
     try {
-      await page.goto(routerUrl(routerIp), { waitUntil: 'domcontentloaded', timeout: 45000 });
+      await page.goto(routerUrl(routerIp), { waitUntil: 'commit', timeout: 15000 });
       failedNavigations.delete(routerIp);
       return page;
     } catch (error) {
@@ -367,10 +367,12 @@ async function getOrCreateRouterPage(context, routerIp, options = {}) {
   const pages = context.pages();
   const routerPages = pages.filter((candidate) => pageIsOnRouter(candidate, routerIp));
   let page;
-  for (const candidate of routerPages) {
-    if (await pageHasRouterMenu(candidate)) {
-      page = candidate;
-      break;
+  if (options.navigate !== false) {
+    for (const candidate of routerPages) {
+      if (await pageHasRouterMenu(candidate)) {
+        page = candidate;
+        break;
+      }
     }
   }
   page = page || routerPages[0] || pages[0] || await singleFlight(
@@ -404,12 +406,13 @@ async function openCollectorRouterWindow(contexts, routerIp, options = {}) {
       failedNavigations,
       navigate: false
     });
-    await page.bringToFront();
     navigateRouterPage(page, routerIp, {
       pendingNavigations,
       failedNavigations,
       retryFailed: true
     }).catch(onNavigationError);
+    await Promise.resolve();
+    await page.bringToFront();
     return page;
   } catch (error) {
     if (!contexts.has(routerIp) && activatedRouters) activatedRouters.delete(routerIp);
