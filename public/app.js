@@ -708,14 +708,14 @@ async function loadRouters() {
       message.textContent = `Opening Chrome window for ${router.areaName}...`;
       try {
         await window.RouterAdmin.openRouterAdminWindow(router.ipAddress, router.pairingUrl);
-        message.textContent = `Collector Chrome window opened for ${router.areaName}. Requesting a fresh scan...`;
+        message.textContent = `Collector is opening Chrome for ${router.areaName}. Requesting a fresh scan...`;
         api('/api/admin/collector/refresh', {
           method: 'POST',
           body: JSON.stringify({ routerIp: router.ipAddress })
         }).then(() => {
-          message.textContent = `Collector Chrome window opened for ${router.areaName}. Sign in there if asked; scans continue while this window is open. Closing it stops scans for this router until you click its IP again.`;
+          message.textContent = `Collector accepted the Chrome request for ${router.areaName}. Sign in there if asked; scans continue while the window is open. Closing it stops scans for this router until you click its IP again.`;
         }).catch((error) => {
-          message.textContent = `Collector Chrome window opened for ${router.areaName}, but the fresh scan request failed: ${error.message}`;
+          message.textContent = `Collector accepted the Chrome request for ${router.areaName}, but the fresh scan request failed: ${error.message}`;
         });
       } catch (error) {
         message.textContent = `Could not open the collector Chrome window for ${router.areaName}: ${error.message}`;

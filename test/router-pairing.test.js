@@ -114,8 +114,8 @@ test('pairing server exposes current-area detection only to the visitor site', a
     method: 'POST',
     headers: { Origin: allowedOrigin }
   });
-  assert.equal(openAdminResponse.status, 200);
-  assert.deepEqual(await openAdminResponse.json(), { ok: true });
+  assert.equal(openAdminResponse.status, 202);
+  assert.deepEqual(await openAdminResponse.json(), { ok: true, opening: true });
   assert.equal(openedRouterAdmin, 1);
 
   const pairResponse = await fetch(pairUrl, {
@@ -141,6 +141,55 @@ test('pairing server exposes current-area detection only to the visitor site', a
     headers: { Origin: 'https://other.example' }
   });
   assert.equal(unauthorizedOpenAdmin.status, 403);
+});
+
+test('router admin request responds before Chrome startup finishes and logs a launch error', async (t) => {
+  const allowedOrigin = 'https://tracker.example';
+  const errors = [];
+  const originalConsoleError = console.error;
+  console.error = (...args) => errors.push(args.join(' '));
+  t.after(() => { console.error = originalConsoleError; });
+
+  let rejectOpening;
+  const server = createPairingServer({
+    routerIp: '192.168.3.1',
+    areaName: 'Area 2',
+    allowedOrigin,
+    openRouterAdmin: () => new Promise((_resolve, reject) => {
+      rejectOpening = reject;
+    })
+  });
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+
+  let responseReturned = false;
+  let launchFinished = false;
+  const request = fetch(`http://127.0.0.1:${server.address().port}/open-admin`, {
+    method: 'POST',
+    headers: { Origin: allowedOrigin }
+  }).then((response) => {
+    responseReturned = true;
+    return response;
+  });
+  let timer;
+  await Promise.race([
+    request,
+    new Promise((resolve) => { timer = setTimeout(resolve, 500); })
+  ]);
+  clearTimeout(timer);
+  const respondedBeforeLaunch = responseReturned && !launchFinished;
+  launchFinished = true;
+  rejectOpening(new Error('Chrome launch failed.'));
+  const response = await request;
+
+  assert.equal(respondedBeforeLaunch, true);
+  assert.equal(response.status, 202);
+  assert.deepEqual(await response.json(), { ok: true, opening: true });
+  await new Promise(setImmediate);
+  assert.match(errors.join(' '), /Chrome launch failed/);
 });
 
 test('pairing server rejects stale snapshots', async (t) => {

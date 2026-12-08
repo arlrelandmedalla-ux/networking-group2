@@ -178,14 +178,19 @@ function createPairingServer({ routerIp, areaName, getSnapshot, pairDevice, open
         response.writeHead(405, { ...corsHeaders(origin), Allow: 'POST, OPTIONS' });
         return response.end();
       }
+      let opening;
       try {
-        await openRouterAdmin();
-        return sendJson(response, 200, { ok: true }, corsHeaders(origin));
+        opening = openRouterAdmin();
       } catch (error) {
         return sendJson(response, 503, {
           error: error.message || 'The collector could not open its router window.'
         }, corsHeaders(origin));
       }
+      Promise.resolve(opening).catch((error) => {
+        const message = error instanceof Error ? error.message : String(error);
+        console.error(`Could not open collector Chrome window for ${areaName} (${routerIp}): ${message}`);
+      });
+      return sendJson(response, 202, { ok: true, opening: true }, corsHeaders(origin));
     }
 
     if (requestUrl.pathname === '/pair' && request.method === 'POST') {
