@@ -212,6 +212,29 @@ test('HTTP API persists SQLite data and admin session across server restarts', a
   assert.equal(blockedSecondDevice.response.status, 409);
   assert.equal(blockedSecondDevice.data.code, 'VISITOR_SESSION_ACTIVE');
 
+  const repeatedGeneratedEmailQr = await api('/api/admin/visitors/qr', {
+    method: 'POST',
+    cookie,
+    body: { name: 'Updated Email Visitor', email: 'admin-created@example.com' }
+  });
+  assert.equal(repeatedGeneratedEmailQr.response.status, 200);
+  assert.equal(repeatedGeneratedEmailQr.data.id, generatedEmailQr.data.id);
+  assert.equal(repeatedGeneratedEmailQr.data.token, generatedEmailQr.data.token);
+
+  const generatedPassList = await api('/api/admin/visitors/qr', { cookie });
+  assert.equal(generatedPassList.response.status, 200);
+  assert.equal(generatedPassList.response.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(generatedPassList.data.passes.map((pass) => pass.id), [1, 2, 3]);
+  assert.ok(Date.parse(generatedPassList.data.expiresAt) > Date.now());
+  assert.equal(
+    generatedPassList.data.passes.find((pass) => pass.id === 2).qrImageUrl,
+    `/api/qr/${generatedGuestQr.data.token}.png`
+  );
+  assert.equal(
+    generatedPassList.data.passes.find((pass) => pass.id === 2).qrDownloadUrl,
+    `/api/qr/${generatedGuestQr.data.token}.svg?download=1`
+  );
+
   const invalidGeneratedQr = await api('/api/admin/visitors/qr', {
     method: 'POST',
     cookie,

@@ -303,6 +303,27 @@ app.post('/api/admin/scan', requireAdmin, asyncRoute(async (request, response) =
   response.status(result.action === 'time_in' ? 201 : 200).json(result);
 }));
 
+app.get('/api/admin/visitors/qr', requireAdmin, asyncRoute(async (request, response) => {
+  const dailyKey = currentDayKey();
+  const store = await storePromise;
+  const passes = await store.listAdminGeneratedPasses(dailyKey);
+  response.set('Cache-Control', 'no-store').json({
+    date: dailyKey,
+    expiresAt: nextLocalMidnight().toISOString(),
+    passes: passes.map((user) => {
+      const token = encodeURIComponent(user.qr_token);
+      return {
+        id: user.daily_number ?? user.id,
+        name: user.name,
+        email: user.email,
+        date: user.daily_key,
+        qrImageUrl: `/api/qr/${token}.png`,
+        qrDownloadUrl: `/api/qr/${token}.svg?download=1`
+      };
+    })
+  });
+}));
+
 app.post('/api/admin/visitors/qr', requireAdmin, asyncRoute(async (request, response) => {
   const name = String(request.body.name || '').trim();
   const email = String(request.body.email || '').trim().toLowerCase();
@@ -327,7 +348,8 @@ app.post('/api/admin/visitors/qr', requireAdmin, asyncRoute(async (request, resp
       dailyKey,
       token: crypto.randomBytes(24).toString('base64url')
     });
-  response.status(result.created ? 201 : 200).json(await qrResponse(result.user));
+  const user = await store.markAdminGeneratedPass(result.user);
+  response.status(result.created ? 201 : 200).json(await qrResponse(user));
 }));
 
 app.get('/api/admin/me', (request, response) => response.json({ authenticated: Boolean(request.session.adminId) }));

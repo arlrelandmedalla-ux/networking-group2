@@ -5,7 +5,13 @@ const path = require('node:path');
 const test = require('node:test');
 const bcrypt = require('bcryptjs');
 const { DatabaseSync } = require('node:sqlite');
-const { createSqliteStore, createStore, initializeSqlite, userDocumentId } = require('../store');
+const {
+  createSqliteStore,
+  createStore,
+  dailyVisitorId,
+  initializeSqlite,
+  userDocumentId
+} = require('../store');
 
 test('Vercel requires durable Firebase credentials instead of temporary SQLite storage', async (t) => {
   const originalEnvironment = {
@@ -178,6 +184,47 @@ test('admin-generated guest passes receive unique daily IDs without an email', a
   const activeGuest = (await store.listActiveUsers(dailyKey)).find((user) => user.id === firstGuest.user.daily_number);
   assert.equal(activeGuest.currentArea, 'No phone use');
   assert.equal(activeGuest.currentIp, 'No phone use');
+});
+
+test('active tracking uses the daily QR ID instead of the global user ID', () => {
+  assert.equal(dailyVisitorId({ id: 22, daily_number: 1 }), 1);
+  assert.equal(dailyVisitorId({ id: 22, daily_number: null }), 22);
+});
+
+test('admin-generated QR history is unique and limited to the requested day', async (t) => {
+  const database = initializeSqlite(':memory:');
+  t.after(() => database.close());
+  const store = createSqliteStore(database);
+  const today = '2025-01-02';
+  const mobileVisitor = await store.createOrGetVisitor({
+    name: 'Mobile Visitor',
+    email: 'mobile@example.com',
+    dailyKey: today,
+    token: 'mobile-token',
+    ip: null
+  });
+  const adminVisitor = await store.createOrGetVisitor({
+    name: 'Admin Visitor',
+    email: 'admin@example.com',
+    dailyKey: today,
+    token: 'admin-token',
+    ip: null
+  });
+  const adminGuest = await store.createGuestVisitor({
+    name: 'Walk-in Visitor',
+    dailyKey: today,
+    token: 'guest-token'
+  });
+
+  await store.markAdminGeneratedPass(adminVisitor.user);
+  await store.markAdminGeneratedPass(adminVisitor.user);
+  await store.markAdminGeneratedPass(adminGuest.user);
+  assert.deepEqual(
+    (await store.listAdminGeneratedPasses(today)).map((user) => user.daily_number),
+    [2, 3]
+  );
+  assert.deepEqual(await store.listAdminGeneratedPasses('2025-01-03'), []);
+  assert.equal(mobileVisitor.user.daily_number, 1);
 });
 
 test('existing SQLite visitor rows receive daily IDs on startup', (t) => {

@@ -74,6 +74,12 @@ function dailyVisitorNumberMap(users) {
   return numbers;
 }
 
+function dailyVisitorId(user) {
+  return Number.isSafeInteger(user.daily_number) && user.daily_number > 0
+    ? user.daily_number
+    : user.id;
+}
+
 function initializeSqlite(databasePath = process.env.SQLITE_DATABASE_PATH
   || (process.env.VERCEL ? '/tmp/tracker.db' : path.join(__dirname, 'tracker.db'))) {
   const database = new DatabaseSync(databasePath);
@@ -86,6 +92,7 @@ function initializeSqlite(databasePath = process.env.SQLITE_DATABASE_PATH
       email TEXT NOT NULL DEFAULT '',
       daily_key TEXT,
       daily_number INTEGER,
+      admin_generated INTEGER NOT NULL DEFAULT 0,
       qr_token TEXT NOT NULL UNIQUE,
       active INTEGER NOT NULL DEFAULT 1,
       current_ip TEXT,
@@ -146,6 +153,7 @@ function initializeSqlite(databasePath = process.env.SQLITE_DATABASE_PATH
   if (!userColumns.includes('email')) database.exec("ALTER TABLE users ADD COLUMN email TEXT NOT NULL DEFAULT ''");
   if (!userColumns.includes('daily_key')) database.exec('ALTER TABLE users ADD COLUMN daily_key TEXT');
   if (!userColumns.includes('daily_number')) database.exec('ALTER TABLE users ADD COLUMN daily_number INTEGER');
+  if (!userColumns.includes('admin_generated')) database.exec('ALTER TABLE users ADD COLUMN admin_generated INTEGER NOT NULL DEFAULT 0');
   if (!userColumns.includes('time_in')) database.exec('ALTER TABLE users ADD COLUMN time_in TEXT');
   if (!userColumns.includes('time_out')) database.exec('ALTER TABLE users ADD COLUMN time_out TEXT');
   database.exec(`
@@ -338,6 +346,21 @@ function createSqliteStore(database) {
         database.exec('ROLLBACK');
         throw error;
       }
+    },
+    async markAdminGeneratedPass(user) {
+      const result = database.prepare(`
+        UPDATE users SET admin_generated = 1 WHERE id = ? AND daily_key = ?
+      `).run(user.id, user.daily_key);
+      if (!result.changes) throw new Error('Generated visitor pass was not found for this day.');
+      return { ...user, admin_generated: 1 };
+    },
+    async listAdminGeneratedPasses(dailyKey) {
+      return database.prepare(`
+        SELECT id, daily_number, name, email, daily_key, qr_token
+        FROM users
+        WHERE daily_key = ? AND admin_generated = 1
+        ORDER BY daily_number, id
+      `).all(dailyKey);
     },
     async getUserByToken(token) {
       return database.prepare('SELECT * FROM users WHERE qr_token = ?').get(token) || null;
@@ -921,6 +944,17 @@ async function createFirestoreStore() {
         return { user, created: true };
       });
     },
+    async markAdminGeneratedPass(user) {
+      const ref = users.doc(userDocumentId(user.email, user.daily_key, user.id));
+      await ref.update({ admin_generated: true });
+      return { ...user, admin_generated: true };
+    },
+    async listAdminGeneratedPasses(dailyKey) {
+      const snapshot = await users.where('daily_key', '==', dailyKey).get();
+      return snapshot.docs.map((document) => document.data())
+        .filter((user) => user.admin_generated === true)
+        .sort((left, right) => dailyVisitorId(left) - dailyVisitorId(right));
+    },
     async getUserByToken(token) {
       const result = await users.where('qr_token', '==', token).limit(1).get();
       return result.empty ? null : ensureDailyNumber(result.docs[0].ref);
@@ -1204,7 +1238,7 @@ async function createFirestoreStore() {
         const currentIp = location?.ipAddress || visit.current_ip;
         const noPhoneInUse = !user.email;
         return {
-          id: user.id,
+          id: dailyVisitorId(user),
           name: user.name,
           email: user.email,
           currentArea: noPhoneInUse
@@ -1280,5 +1314,6 @@ module.exports = {
   createFirestoreStore,
   createSqliteStore,
   initializeSqlite,
-  userDocumentId
+  userDocumentId,
+  dailyVisitorId
 };
