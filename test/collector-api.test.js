@@ -236,6 +236,12 @@ test('authenticated router snapshots update a visitor area without visitor heart
   assert.equal(devices.response.headers.get('cache-control'), 'no-store');
   assert.equal(devices.data.devices[0].deviceId, device.deviceId);
 
+  const tracking = await api('/api/admin/tracking', { cookie });
+  assert.equal(tracking.response.status, 200);
+  assert.equal(tracking.response.headers.get('cache-control'), 'no-store');
+  assert.equal(tracking.data.activeUsers[0].currentArea, 'Area 1');
+  assert.equal(tracking.data.collector.devices[0].deviceId, device.deviceId);
+
   const secondRouter = await api('/api/admin/routers', {
     method: 'POST',
     cookie,

@@ -272,14 +272,20 @@ test('collector updates connected devices without reloading and leaves the route
   process.env.COLLECTOR_SECRET = 'a-secure-collector-secret-that-is-long-enough';
   let view = 'basic';
   let menuLabel = '';
-  let connectedRows = [['Phone', '192.168.2.102', 'Wireless']];
+  let connectedRows = [];
   let dhcpRows = [['Phone', '02-00-00-00-00-01', '192.168.2.102']];
   let advancedVisits = 0;
+  let connectedTableWaits = 0;
   const menuSelector = 'li, a, button, [role="button"], [role="menuitem"], tr, td, th, [role="row"], [role="cell"], div, span';
   const page = {
     frames: () => [page],
     reload: async () => { throw new Error('The collector must not reload the router page.'); },
-    waitForTimeout: async () => {},
+    waitForTimeout: async () => {
+      if (view === 'connected' && !connectedRows.length) {
+        connectedTableWaits += 1;
+        connectedRows = [['Phone', '192.168.2.102', 'Wireless']];
+      }
+    },
     getByText: () => {
       const card = {
         filter: () => card,
@@ -327,6 +333,7 @@ test('collector updates connected devices without reloading and leaves the route
   try {
     const first = await collectRouterDevices(page, '192.168.2.1');
     assert.equal(first.length, 1);
+    assert.equal(connectedTableWaits, 1);
     assert.equal(view, 'connected');
 
     await collectRouterDevices(page, '192.168.2.1');

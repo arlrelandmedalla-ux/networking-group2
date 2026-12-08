@@ -29,7 +29,8 @@ let scanInProgress = false;
 const MAX_VISIBLE_COLLECTOR_DEVICES = 3;
 let showAllCollectorDevices = false;
 let knownCollectorDeviceIds = new Set();
-let activeUsersInFlight = false;
+let latestCollectorDevicesResult;
+let trackingRefreshInFlight;
 let sessionClaimedToday = false;
 let generatedQrExpiryTimer;
 
@@ -737,88 +738,93 @@ async function loadRouters() {
     $('#router-list').append(item);
   });
 }
-async function loadCollectorDevices() {
+function renderCollectorDevices(result) {
   const message = $('#collector-message');
-  try {
-    const result = await api('/api/admin/collector/devices');
-    const devices = $('#collector-devices');
-    devices.innerHTML = '';
-    message.classList.remove('collector-online');
+  const devices = $('#collector-devices');
+  latestCollectorDevicesResult = result;
+  devices.innerHTML = '';
+  message.classList.remove('collector-online');
 
-    if (!result.enabled) {
-      message.textContent = 'Router collector is not enabled. Configure ROUTER_COLLECTOR_SECRET on the server and laptop.';
-    } else if (!result.collectorOnline) {
-      const lastSeen = result.lastCollectorSeenAt
-        ? ` Last contact: ${formatTime(result.lastCollectorSeenAt)}.`
-        : '';
-      message.textContent = `Collector is offline or has not checked in recently. The Windows startup task runs it automatically at sign-in; keep the laptop awake and connected to both router networks. If the task is not installed yet, run "npm run collector:install-startup" once. Opening router admin pages alone does not send device data.${lastSeen} Refresh devices only reloads saved snapshots.`;
-    } else {
-      message.classList.add('collector-online');
-      message.textContent = `Collector is online. Devices update automatically from router snapshots.${result.lastCollectorSeenAt ? ` Last check-in: ${formatTime(result.lastCollectorSeenAt)}.` : ''}`;
-    }
-
-    const previousDeviceIds = knownCollectorDeviceIds;
-    const sortedDevices = [...result.devices].sort((a, b) => {
-      const aIsNew = !previousDeviceIds.has(a.deviceId);
-      const bIsNew = !previousDeviceIds.has(b.deviceId);
-      if (aIsNew !== bIsNew) return Number(bIsNew) - Number(aIsNew);
-      const observedDifference = timestampMilliseconds(b.observedAt) - timestampMilliseconds(a.observedAt);
-      return observedDifference || a.areaName.localeCompare(b.areaName) || a.deviceName.localeCompare(b.deviceName);
-    });
-    knownCollectorDeviceIds = new Set(sortedDevices.map((device) => device.deviceId));
-    if (sortedDevices.length <= MAX_VISIBLE_COLLECTOR_DEVICES) showAllCollectorDevices = false;
-
-    const toggleButton = $('#toggle-collector-devices');
-    toggleButton.classList.toggle('hidden', sortedDevices.length <= MAX_VISIBLE_COLLECTOR_DEVICES);
-    toggleButton.textContent = showAllCollectorDevices ? 'Show less' : 'Show more';
-    toggleButton.setAttribute('aria-expanded', String(showAllCollectorDevices));
-
-    if (!sortedDevices.length) {
-      devices.innerHTML = '<tr><td colspan="5" class="empty">No router devices detected yet.</td></tr>';
-    }
-    const visibleDevices = showAllCollectorDevices
-      ? sortedDevices
-      : sortedDevices.slice(0, MAX_VISIBLE_COLLECTOR_DEVICES);
-    visibleDevices.forEach((device) => {
-      const observedAt = timestampMilliseconds(device.observedAt);
-      const isFresh = Number.isFinite(observedAt) && Date.now() - observedAt < 60000;
-      const row = document.createElement('tr');
-      row.innerHTML = `<td>${escapeHtml(device.areaName)}</td>
-        <td>${escapeHtml(device.deviceName)} · …${escapeHtml(device.deviceSuffix)}</td>
-        <td>${escapeHtml(device.ipAddress)}</td>
-        <td>${escapeHtml(device.connectionType)}</td>
-        <td>${formatTime(device.observedAt)}${isFresh ? '' : ' · stale'}</td>`;
-      devices.append(row);
-    });
-  } catch (error) {
-    message.classList.remove('collector-online');
-    message.textContent = error.message;
+  if (!result.enabled) {
+    message.textContent = 'Router collector is not enabled. Configure ROUTER_COLLECTOR_SECRET on the server and laptop.';
+  } else if (!result.collectorOnline) {
+    const lastSeen = result.lastCollectorSeenAt
+      ? ` Last contact: ${formatTime(result.lastCollectorSeenAt)}.`
+      : '';
+    message.textContent = `Collector is offline or has not checked in recently. The Windows startup task runs it automatically at sign-in; keep the laptop awake and connected to both router networks. If the task is not installed yet, run "npm run collector:install-startup" once. Opening router admin pages alone does not send device data.${lastSeen}`;
+  } else {
+    message.classList.add('collector-online');
+    message.textContent = `Collector is online. Devices update automatically from router snapshots.${result.lastCollectorSeenAt ? ` Last check-in: ${formatTime(result.lastCollectorSeenAt)}.` : ''}`;
   }
+
+  const previousDeviceIds = knownCollectorDeviceIds;
+  const sortedDevices = [...result.devices].sort((a, b) => {
+    const aIsNew = !previousDeviceIds.has(a.deviceId);
+    const bIsNew = !previousDeviceIds.has(b.deviceId);
+    if (aIsNew !== bIsNew) return Number(bIsNew) - Number(aIsNew);
+    const observedDifference = timestampMilliseconds(b.observedAt) - timestampMilliseconds(a.observedAt);
+    return observedDifference || a.areaName.localeCompare(b.areaName) || a.deviceName.localeCompare(b.deviceName);
+  });
+  knownCollectorDeviceIds = new Set(sortedDevices.map((device) => device.deviceId));
+  if (sortedDevices.length <= MAX_VISIBLE_COLLECTOR_DEVICES) showAllCollectorDevices = false;
+
+  const toggleButton = $('#toggle-collector-devices');
+  toggleButton.classList.toggle('hidden', sortedDevices.length <= MAX_VISIBLE_COLLECTOR_DEVICES);
+  toggleButton.textContent = showAllCollectorDevices ? 'Show less' : 'Show more';
+  toggleButton.setAttribute('aria-expanded', String(showAllCollectorDevices));
+
+  if (!sortedDevices.length) {
+    devices.innerHTML = '<tr><td colspan="5" class="empty">No router devices detected yet.</td></tr>';
+  }
+  const visibleDevices = showAllCollectorDevices
+    ? sortedDevices
+    : sortedDevices.slice(0, MAX_VISIBLE_COLLECTOR_DEVICES);
+  visibleDevices.forEach((device) => {
+    const observedAt = timestampMilliseconds(device.observedAt);
+    const isFresh = Number.isFinite(observedAt) && Date.now() - observedAt < 60000;
+    const row = document.createElement('tr');
+    row.innerHTML = `<td>${escapeHtml(device.areaName)}</td>
+      <td>${escapeHtml(device.deviceName)} · …${escapeHtml(device.deviceSuffix)}</td>
+      <td>${escapeHtml(device.ipAddress)}</td>
+      <td>${escapeHtml(device.connectionType)}</td>
+      <td>${formatTime(device.observedAt)}${isFresh ? '' : ' · stale'}</td>`;
+    devices.append(row);
+  });
 }
-async function loadActiveUsers() {
-  if (activeUsersInFlight) return;
-  activeUsersInFlight = true;
-  try {
-    const users = await api('/api/admin/active-users'); const body = $('#active-users'); body.innerHTML = '';
-    if (!users.length) body.innerHTML = '<tr><td colspan="7" class="empty">No active visits.</td></tr>';
-    users.forEach((user) => {
-      const row = document.createElement('tr');
-      const isDisconnected = user.currentArea === 'Disconnected';
-      const areaCell = `${escapeHtml(user.currentArea || 'Unmapped')}${isDisconnected ? '<small class="tracking-hint">If the phone moved to another router, pair it from its visitor QR page on that Wi-Fi.</small>' : ''}`;
-      const ipCell = user.currentIp
-        ? escapeHtml(user.currentIp)
-        : '<span title="Pair this phone from its visitor QR page">Pair phone from QR page</span>';
-      row.innerHTML = `<td>${user.id}</td><td>${escapeHtml(user.name)}</td><td>${escapeHtml(user.email || '—')}</td><td>${areaCell}</td><td>${ipCell}</td><td>${formatTime(user.timeIn)}</td><td>${formatTime(user.timeOut)}</td>`;
-      body.append(row);
-    });
-    $('#last-updated').textContent = `Updated ${new Date().toLocaleTimeString()}`;
-  } finally {
-    activeUsersInFlight = false;
-  }
+function renderActiveUsers(users) {
+  const body = $('#active-users');
+  body.innerHTML = '';
+  if (!users.length) body.innerHTML = '<tr><td colspan="7" class="empty">No active visits.</td></tr>';
+  users.forEach((user) => {
+    const row = document.createElement('tr');
+    const isDisconnected = user.currentArea === 'Disconnected';
+    const areaCell = `${escapeHtml(user.currentArea || 'Unmapped')}${isDisconnected ? '<small class="tracking-hint">If the phone moved to another router, pair it from its visitor QR page on that Wi-Fi.</small>' : ''}`;
+    const ipCell = user.currentIp
+      ? escapeHtml(user.currentIp)
+      : '<span title="Pair this phone from its visitor QR page">Pair phone from QR page</span>';
+    row.innerHTML = `<td>${user.id}</td><td>${escapeHtml(user.name)}</td><td>${escapeHtml(user.email || '—')}</td><td>${areaCell}</td><td>${ipCell}</td><td>${formatTime(user.timeIn)}</td><td>${formatTime(user.timeOut)}</td>`;
+    body.append(row);
+  });
+  $('#last-updated').textContent = `Updated ${new Date().toLocaleTimeString()}`;
 }
 function escapeHtml(value) { const div = document.createElement('div'); div.textContent = value; return div.innerHTML; }
 function refreshTracking() {
-  return Promise.all([loadActiveUsers(), loadCollectorDevices()]);
+  if (trackingRefreshInFlight) return trackingRefreshInFlight;
+  trackingRefreshInFlight = api('/api/admin/tracking')
+    .then(({ activeUsers, collector }) => {
+      renderActiveUsers(activeUsers);
+      renderCollectorDevices(collector);
+    })
+    .catch((error) => {
+      const message = $('#collector-message');
+      message.classList.remove('collector-online');
+      message.textContent = error.message;
+      throw error;
+    })
+    .finally(() => {
+      trackingRefreshInFlight = null;
+    });
+  return trackingRefreshInFlight;
 }
 function timestampMilliseconds(value) {
   if (typeof value !== 'string' || !value) return 0;
@@ -873,7 +879,7 @@ async function showDashboard() {
 
 $('#toggle-collector-devices').addEventListener('click', () => {
   showAllCollectorDevices = !showAllCollectorDevices;
-  loadCollectorDevices();
+  if (latestCollectorDevicesResult) renderCollectorDevices(latestCollectorDevicesResult);
 });
 
 $('#login-form').addEventListener('submit', async (event) => { event.preventDefault(); try { await api('/api/admin/login', { method: 'POST', body: JSON.stringify({ email: $('#admin-email').value, password: $('#password').value }) }); $('#login-message').textContent = ''; showDashboard(); } catch (error) { $('#login-message').textContent = error.message; } });
@@ -906,7 +912,9 @@ $('#refresh-collector-devices').addEventListener('click', async (event) => {
   button.disabled = true;
   button.textContent = 'Refreshing...';
   try {
-    await loadCollectorDevices();
+    await refreshTracking();
+  } catch (error) {
+    $('#last-updated').textContent = `Could not refresh tracking: ${error.message}`;
   } finally {
     button.disabled = false;
     button.textContent = originalLabel;
@@ -930,7 +938,7 @@ async function recordScan(value) {
   const action = result.action === 'time_in' ? 'Time in recorded.' : 'Time out recorded.';
   $('#scan-message').textContent = `${result.name}: ${action}`;
   $('#scan-token').value = '';
-  try { await Promise.all([loadActiveUsers(), loadCollectorDevices()]); }
+  try { await refreshTracking(); }
   catch (error) { $('#scan-message').textContent += ` Live visit list could not refresh: ${error.message}`; }
 }
 async function submitScan(value) {

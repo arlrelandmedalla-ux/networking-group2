@@ -16,6 +16,7 @@ const MENU_ITEM_WAIT_MS = 10000;
 const MENU_ITEM_POLL_MS = 100;
 const DHCP_LEASE_CACHE_MS = 15000;
 const MENU_SETTLE_DELAY_MS = 250;
+const CONNECTED_DEVICE_TABLE_WAIT_MS = 2000;
 const dhcpLeaseCacheByPage = new WeakMap();
 
 function getPageFrames(page) {
@@ -188,19 +189,30 @@ async function readTableRows(page) {
   return rowsByFrame.flat();
 }
 
+async function readConnectedDeviceRows(page, routerIp) {
+  const deadline = Date.now() + CONNECTED_DEVICE_TABLE_WAIT_MS;
+  while (true) {
+    const activeRows = await readTableRows(page);
+    const activeRowsWithIp = activeRows.filter((cells) => ipv4Pattern.test(cells.join(' ')));
+    const activeText = (await Promise.all(getPageFrames(page)
+      .map((frame) => frame.locator('body').innerText()))).join('\n');
+    const connectedCount = activeText.match(/Connected Devices\s*(?:[:(]|\s)\s*(\d+)/i);
+    if (activeRowsWithIp.length || (connectedCount && Number(connectedCount[1]) === 0)) {
+      return activeRowsWithIp;
+    }
+
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+    await page.waitForTimeout(Math.min(MENU_ITEM_POLL_MS, remaining));
+  }
+  throw new Error(`Could not read the connected-device table on router ${routerIp}; no empty-device count was shown.`);
+}
+
 async function collectRouterDevices(page, routerIp) {
   await waitForManualLogin(page, routerIp);
   await clickMenuPath(page, ['Basic']);
   await openConnectedDevicesCard(page);
-  const activeRows = await readTableRows(page);
-  const activeText = (await Promise.all(getPageFrames(page)
-    .map((frame) => frame.locator('body').innerText()))).join('\n');
-  const activeRowsWithIp = activeRows.filter((cells) => ipv4Pattern.test(cells.join(' ')));
-  const connectedCount = activeText.match(/Connected Devices\s*(?:[:(]|\s)\s*(\d+)/i);
-  if (!activeRowsWithIp.length && (!connectedCount || Number(connectedCount[1]) !== 0)) {
-    throw new Error(`Could not read the connected-device table on router ${routerIp}; no empty-device count was shown.`);
-  }
-
+  const activeRowsWithIp = await readConnectedDeviceRows(page, routerIp);
   if (!activeRowsWithIp.length) return [];
   let leaseCache = dhcpLeaseCacheByPage.get(page);
   const activeIps = activeRowsWithIp
