@@ -122,7 +122,15 @@ test('HTTP API persists SQLite data and admin session across server restarts', a
     ip: '198.51.100.40'
   });
   assert.equal(registration.response.status, 201);
+  assert.equal(registration.data.id, 1);
   assert.match(registration.data.qrImageData, /^data:image\/png;base64,/);
+
+  const sameDayAccess = await api('/api/access', {
+    method: 'POST',
+    body: { email: 'visitor@example.com', clientId: visitorClientId }
+  });
+  assert.equal(sameDayAccess.data.registration.id, registration.data.id);
+  assert.equal(sameDayAccess.data.registration.token, registration.data.token);
 
   const duplicateVisitorAccess = await api('/api/access', {
     method: 'POST',
@@ -174,6 +182,19 @@ test('HTTP API persists SQLite data and admin session across server restarts', a
   });
   assert.equal(timeOut.data.action, 'time_out');
 
+  const secondTimeIn = await api('/api/admin/scan', {
+    method: 'POST',
+    cookie,
+    body: { token: registration.data.token }
+  });
+  assert.equal(secondTimeIn.data.action, 'time_in');
+  const secondTimeOut = await api('/api/admin/scan', {
+    method: 'POST',
+    cookie,
+    body: { token: registration.data.token }
+  });
+  assert.equal(secondTimeOut.data.action, 'time_out');
+
   await stopServer(child);
   startServer();
   await waitForServer();
@@ -181,8 +202,15 @@ test('HTTP API persists SQLite data and admin session across server restarts', a
   const session = await api('/api/admin/me', { cookie });
   assert.equal(session.data.authenticated, true);
   const records = await api('/api/admin/records?date=all', { cookie });
-  assert.equal(records.data.length, 1);
-  assert.equal(records.data[0].name, 'Test Visitor');
+  assert.equal(records.data.length, 2);
+  assert.ok(records.data.every((record) => record.name === 'Test Visitor' && record.id === registration.data.id));
+  assert.equal(new Set(records.data.map((record) => record.visitId)).size, 2);
+  const deletedVisit = await api(`/api/admin/records/${records.data[0].visitId}`, {
+    method: 'DELETE',
+    cookie
+  });
+  assert.equal(deletedVisit.response.status, 204);
+  assert.equal((await api('/api/admin/records?date=all', { cookie })).data.length, 1);
 
   const logout = await api('/api/admin/logout', { method: 'POST', cookie });
   assert.equal(logout.data.ok, true);

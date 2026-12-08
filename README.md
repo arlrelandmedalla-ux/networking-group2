@@ -51,6 +51,8 @@ The root `vercel.json` routes both the page and `/api/*` requests through the Ex
 
 Only an authenticated admin can scan a visitor QR. The first scan records time in, the next scan records time out, and a later scan creates a separate visit row for that day. Without router collection, the visitor page sends a location heartbeat every 20 seconds; live tracking shows **Disconnected** after 60 seconds without an update. This is an estimate, not a router-level Wi-Fi disconnect signal. Home shows the visitor ID from the QR for open visits. Records includes completed visits and any previous-day visits that were not timed out, which are marked **Not timed out**; current-day open visits remain off Records until midnight. Records can be filtered by date, and admins can delete individual visit rows. Existing user rows with recorded times are migrated into visit history when the app starts.
 
+Each email receives one visitor ID and QR token per application day. Signing in again or recording multiple time-in/time-out cycles keeps the same ID and QR for that day. At midnight in APP_TIME_ZONE (default Asia/Manila), a new QR is issued and that day's visitor numbering starts at 1. Separate visit rows remain individually deletable.
+
 ## Automatic tracking from Mercusys routers
 
 The browser cannot report the Wi-Fi access point when it is closed. Vercel also cannot connect to private router admin addresses. To track a paired visitor device while its visitor page is closed, run the local collector on an always-on laptop that can reach both router admin pages.

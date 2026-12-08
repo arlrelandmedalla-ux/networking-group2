@@ -1,6 +1,10 @@
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const test = require('node:test');
 const bcrypt = require('bcryptjs');
+const { DatabaseSync } = require('node:sqlite');
 const { createSqliteStore, createStore, initializeSqlite, userDocumentId } = require('../store');
 
 test('Vercel requires durable Firebase credentials instead of temporary SQLite storage', async (t) => {
@@ -88,6 +92,100 @@ test('SQLite store supports visitor registration, tracking, records, and admin s
   assert.ok(records[0].timeOut);
   assert.equal(await store.deleteVisit(timeIn.visitId), true);
   assert.equal(await store.deleteVisit(timeIn.visitId), false);
+});
+
+test('visitor IDs and QR codes stay stable for a day and reset the next day', async (t) => {
+  const database = initializeSqlite(':memory:');
+  t.after(() => database.close());
+  const store = createSqliteStore(database);
+  const firstVisitor = {
+    name: 'First Visitor',
+    email: 'first@example.com',
+    dailyKey: '2025-01-02',
+    token: 'first-day-token'
+  };
+  const first = await store.createOrGetVisitor({ ...firstVisitor, ip: null });
+  const sameDayLogin = await store.createOrGetVisitor({
+    ...firstVisitor, name: 'Updated Name', token: 'unused-token', ip: null
+  });
+  assert.equal(first.created, true);
+  assert.equal(sameDayLogin.created, false);
+  assert.equal(sameDayLogin.user.id, first.user.id);
+  assert.equal(sameDayLogin.user.daily_number, 1);
+  assert.equal(sameDayLogin.user.qr_token, firstVisitor.token);
+
+  await store.toggleVisit(firstVisitor.token, firstVisitor.dailyKey);
+  assert.equal((await store.listActiveUsers(firstVisitor.dailyKey))[0].id, 1);
+  await store.toggleVisit(firstVisitor.token, firstVisitor.dailyKey);
+  await store.toggleVisit(firstVisitor.token, firstVisitor.dailyKey);
+  await store.toggleVisit(firstVisitor.token, firstVisitor.dailyKey);
+
+  const secondVisitor = {
+    name: 'Second Visitor',
+    email: 'second@example.com',
+    dailyKey: firstVisitor.dailyKey,
+    token: 'second-token'
+  };
+  const second = await store.createOrGetVisitor({ ...secondVisitor, ip: null });
+  assert.equal(second.user.daily_number, 2);
+  await store.toggleVisit(secondVisitor.token, secondVisitor.dailyKey);
+  await store.toggleVisit(secondVisitor.token, secondVisitor.dailyKey);
+
+  const nextDayVisitor = await store.createOrGetVisitor({
+    ...firstVisitor, dailyKey: '2025-01-03', token: 'next-day-token', ip: null
+  });
+  assert.equal(nextDayVisitor.user.daily_number, 1);
+  assert.notEqual(nextDayVisitor.user.qr_token, first.user.qr_token);
+  await store.toggleVisit(nextDayVisitor.user.qr_token, '2025-01-03');
+  await store.toggleVisit(nextDayVisitor.user.qr_token, '2025-01-03');
+
+  const firstDayRecords = await store.listRecords('2025-01-04', firstVisitor.dailyKey);
+  assert.deepEqual(firstDayRecords.map((record) => record.id).sort(), [1, 1, 2]);
+  assert.equal(new Set(firstDayRecords.filter((record) => record.id === 1).map((record) => record.visitId)).size, 2);
+  const nextDayRecords = await store.listRecords('2025-01-04', '2025-01-03');
+  assert.deepEqual(nextDayRecords.map((record) => record.id), [1]);
+});
+
+test('existing SQLite visitor rows receive daily IDs on startup', (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'qr-area-daily-ids-'));
+  const databasePath = path.join(directory, 'tracker.db');
+  const legacyDatabase = new DatabaseSync(databasePath);
+  legacyDatabase.exec(`
+    CREATE TABLE users (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      email TEXT NOT NULL DEFAULT '',
+      daily_key TEXT,
+      qr_token TEXT NOT NULL UNIQUE,
+      active INTEGER NOT NULL DEFAULT 1,
+      current_ip TEXT,
+      current_area TEXT,
+      time_in TEXT,
+      time_out TEXT,
+      last_seen_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    INSERT INTO users (name, email, daily_key, qr_token) VALUES
+      ('First', 'first@example.com', '2025-01-02', 'first-token'),
+      ('Second', 'second@example.com', '2025-01-02', 'second-token'),
+      ('Next day', 'first@example.com', '2025-01-03', 'next-day-token');
+  `);
+  legacyDatabase.close();
+
+  const database = initializeSqlite(databasePath);
+  t.after(() => {
+    database.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
+  assert.deepEqual(
+    database.prepare('SELECT id, daily_number FROM users ORDER BY id').all()
+      .map((row) => ({ id: row.id, daily_number: row.daily_number })),
+    [
+      { id: 1, daily_number: 1 },
+      { id: 2, daily_number: 2 },
+      { id: 3, daily_number: 1 }
+    ]
+  );
 });
 
 test('user document IDs are stable and do not expose email addresses', () => {

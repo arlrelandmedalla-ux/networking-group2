@@ -48,6 +48,32 @@ function currentDayKey(date) {
   return `${parts.year}-${String(parts.month).padStart(2, '0')}-${String(parts.day).padStart(2, '0')}`;
 }
 
+function dailyVisitorNumberMap(users) {
+  const numbers = new Map();
+  const orderedUsers = [...users].sort((left, right) => (
+    String(left.daily_key || '').localeCompare(String(right.daily_key || ''))
+    || Number(left.id) - Number(right.id)
+  ));
+  let currentDay = null;
+  let nextNumber = 0;
+  orderedUsers.forEach((user) => {
+    if (!user.daily_key) {
+      numbers.set(user.id, user.id);
+      return;
+    }
+    if (user.daily_key !== currentDay) {
+      currentDay = user.daily_key;
+      nextNumber = 0;
+    }
+    const number = Number.isSafeInteger(user.daily_number) && user.daily_number > 0
+      ? user.daily_number
+      : nextNumber + 1;
+    numbers.set(user.id, number);
+    nextNumber = Math.max(nextNumber, number);
+  });
+  return numbers;
+}
+
 function initializeSqlite(databasePath = process.env.SQLITE_DATABASE_PATH
   || (process.env.VERCEL ? '/tmp/tracker.db' : path.join(__dirname, 'tracker.db'))) {
   const database = new DatabaseSync(databasePath);
@@ -59,6 +85,7 @@ function initializeSqlite(databasePath = process.env.SQLITE_DATABASE_PATH
       name TEXT NOT NULL,
       email TEXT NOT NULL DEFAULT '',
       daily_key TEXT,
+      daily_number INTEGER,
       qr_token TEXT NOT NULL UNIQUE,
       active INTEGER NOT NULL DEFAULT 1,
       current_ip TEXT,
@@ -118,8 +145,19 @@ function initializeSqlite(databasePath = process.env.SQLITE_DATABASE_PATH
   const userColumns = database.prepare('PRAGMA table_info(users)').all().map((column) => column.name);
   if (!userColumns.includes('email')) database.exec("ALTER TABLE users ADD COLUMN email TEXT NOT NULL DEFAULT ''");
   if (!userColumns.includes('daily_key')) database.exec('ALTER TABLE users ADD COLUMN daily_key TEXT');
+  if (!userColumns.includes('daily_number')) database.exec('ALTER TABLE users ADD COLUMN daily_number INTEGER');
   if (!userColumns.includes('time_in')) database.exec('ALTER TABLE users ADD COLUMN time_in TEXT');
   if (!userColumns.includes('time_out')) database.exec('ALTER TABLE users ADD COLUMN time_out TEXT');
+  database.exec(`
+    UPDATE users AS current_user
+    SET daily_number = (
+      SELECT COUNT(*)
+      FROM users AS earlier_user
+      WHERE earlier_user.daily_key = current_user.daily_key
+        AND earlier_user.id <= current_user.id
+    )
+    WHERE current_user.daily_key IS NOT NULL AND current_user.daily_number IS NULL
+  `);
   const routerColumns = database.prepare('PRAGMA table_info(routers)').all().map((column) => column.name);
   if (!routerColumns.includes('pairing_url')) database.exec('ALTER TABLE routers ADD COLUMN pairing_url TEXT');
   if (!routerColumns.includes('pairing_updated_at')) database.exec('ALTER TABLE routers ADD COLUMN pairing_updated_at TEXT');
@@ -134,6 +172,11 @@ function initializeSqlite(databasePath = process.env.SQLITE_DATABASE_PATH
     CREATE UNIQUE INDEX IF NOT EXISTS users_email_daily_key
     ON users (email, daily_key)
     WHERE email <> '' AND daily_key IS NOT NULL
+  `);
+  database.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS users_daily_number_per_day
+    ON users (daily_key, daily_number)
+    WHERE daily_key IS NOT NULL AND daily_number IS NOT NULL
   `);
   database.exec(`
     CREATE UNIQUE INDEX IF NOT EXISTS visits_one_open_per_user_day
@@ -233,21 +276,33 @@ function createSqliteStore(database) {
     updateVisitorLocation: async (...args) => updateVisitorLocation(...args),
     async createOrGetVisitor({ name, email, dailyKey, token, ip }) {
       const area = getAreaForIp(ip);
-      let user = database.prepare('SELECT id, name, qr_token FROM users WHERE email = ? AND daily_key = ?').get(email, dailyKey);
-      let created = !user;
-      if (!user) {
-        try {
+      let user;
+      let created = false;
+      database.exec('BEGIN IMMEDIATE');
+      try {
+        user = database.prepare(`
+          SELECT id, name, qr_token, daily_number FROM users WHERE email = ? AND daily_key = ?
+        `).get(email, dailyKey);
+        if (!user) {
+          const dailyNumber = database.prepare(`
+            SELECT COALESCE(MAX(daily_number), 0) + 1 AS nextNumber
+            FROM users WHERE daily_key = ?
+          `).get(dailyKey).nextNumber;
           const result = database.prepare(`
-            INSERT INTO users (name, email, daily_key, qr_token, current_ip, current_area)
-            VALUES (?, ?, ?, ?, ?, ?)
-          `).run(name, email, dailyKey, token, ip, area);
-          user = { id: result.lastInsertRowid, name, qr_token: token };
-        } catch (error) {
-          if (!isUniqueConstraint(error)) throw error;
-          user = database.prepare('SELECT id, name, qr_token FROM users WHERE email = ? AND daily_key = ?').get(email, dailyKey);
-          if (!user) throw error;
-          created = false;
+            INSERT INTO users (name, email, daily_key, daily_number, qr_token, current_ip, current_area)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+          `).run(name, email, dailyKey, dailyNumber, token, ip, area);
+          user = { id: result.lastInsertRowid, daily_number: dailyNumber, name, qr_token: token };
+          created = true;
         }
+        database.exec('COMMIT');
+      } catch (error) {
+        database.exec('ROLLBACK');
+        if (!isUniqueConstraint(error)) throw error;
+        user = database.prepare(`
+          SELECT id, name, qr_token, daily_number FROM users WHERE email = ? AND daily_key = ?
+        `).get(email, dailyKey);
+        if (!user) throw error;
       }
       if (ip) updateVisitorLocation(user.id, dailyKey, ip);
       return { user, created };
@@ -447,7 +502,7 @@ function createSqliteStore(database) {
     },
     async listActiveUsers(dailyKey) {
       return database.prepare(`
-        SELECT users.id, users.name, users.email,
+        SELECT users.daily_number AS id, users.name, users.email,
           CASE
             WHEN visits.current_ip IS NULL THEN 'Waiting for phone pairing'
             WHEN visits.last_seen_at IS NULL OR datetime(visits.last_seen_at) < datetime('now', '-60 seconds')
@@ -462,7 +517,8 @@ function createSqliteStore(database) {
     },
     async listRecords(today, date) {
       const query = `
-        SELECT visits.id, users.name, visits.current_area AS currentArea, visits.current_ip AS currentIp,
+        SELECT users.daily_number AS id, visits.id AS visitId, users.name,
+          visits.current_area AS currentArea, visits.current_ip AS currentIp,
           visits.time_in AS timeIn, visits.time_out AS timeOut
         FROM visits JOIN users ON users.id = visits.user_id
         WHERE (visits.time_out IS NOT NULL OR visits.daily_key < ?)
@@ -513,6 +569,33 @@ async function createFirestoreStore() {
   const routerSnapshots = firestore.collection('router_snapshots');
   const openVisitMarkers = firestore.collection('_open_visits');
   const counters = firestore.collection('_counters');
+
+  async function ensureDailyNumber(userRef) {
+    return firestore.runTransaction(async (transaction) => {
+      const currentSnapshot = await transaction.get(userRef);
+      if (!currentSnapshot.exists) return null;
+      const user = currentSnapshot.data();
+      if (Number.isSafeInteger(user.daily_number) && user.daily_number > 0) return user;
+
+      const counterRef = counters.doc(`visitors-${user.daily_key}`);
+      const [dailyUsersSnapshot, counterSnapshot] = await Promise.all([
+        transaction.get(users.where('daily_key', '==', user.daily_key)),
+        transaction.get(counterRef)
+      ]);
+      const dailyUsers = dailyUsersSnapshot.docs.map((document) => document.data());
+      const dailyNumbers = dailyVisitorNumberMap(dailyUsers);
+      const dailyNumber = dailyNumbers.get(user.id);
+      const storedNextNumber = counterSnapshot.exists ? Number(counterSnapshot.data().nextId) : 1;
+      const nextNumber = Math.max(
+        1,
+        ...[...dailyNumbers.values()].map((number) => number + 1),
+        Number.isSafeInteger(storedNextNumber) ? storedNextNumber : 1
+      );
+      transaction.update(userRef, { daily_number: dailyNumber });
+      transaction.set(counterRef, { nextId: nextNumber });
+      return { ...user, daily_number: dailyNumber };
+    });
+  }
 
   async function nextId(transaction, collectionName) {
     const ref = counters.doc(collectionName);
@@ -696,10 +779,20 @@ async function createFirestoreStore() {
       const result = await firestore.runTransaction(async (transaction) => {
         const existing = await transaction.get(ref);
         if (existing.exists) return { user: existing.data(), created: false };
+        const [visitorCounter, dailyUsers] = await Promise.all([
+          transaction.get(counters.doc(`visitors-${dailyKey}`)),
+          transaction.get(users.where('daily_key', '==', dailyKey))
+        ]);
+        const usedNumbers = [...dailyVisitorNumberMap(
+          dailyUsers.docs.map((document) => document.data())
+        ).values()];
+        const counterValue = visitorCounter.exists ? Number(visitorCounter.data().nextId) - 1 : 0;
+        const dailyNumber = Math.max(0, ...usedNumbers, counterValue) + 1;
         const id = await nextId(transaction, 'users');
         const now = timestamp();
         const user = {
           id,
+          daily_number: dailyNumber,
           name,
           email,
           daily_key: dailyKey,
@@ -713,16 +806,24 @@ async function createFirestoreStore() {
           last_seen_at: now,
           created_at: now
         };
+        transaction.set(counters.doc(`visitors-${dailyKey}`), { nextId: dailyNumber + 1 });
         transaction.create(ref, user);
         return { user, created: true };
       });
-      if (ip) await this.updateVisitorLocation(result.user.id, dailyKey, ip);
-      return result;
+      const user = Number.isSafeInteger(result.user.daily_number)
+        ? result.user
+        : await ensureDailyNumber(ref);
+      if (ip) await this.updateVisitorLocation(user.id, dailyKey, ip);
+      return { user, created: result.created };
     },
-    getUserByToken,
+    async getUserByToken(token) {
+      const result = await users.where('qr_token', '==', token).limit(1).get();
+      return result.empty ? null : ensureDailyNumber(result.docs[0].ref);
+    },
     async getUserByEmailDay(email, dailyKey) {
-      const snapshot = await users.doc(userDocumentId(email, dailyKey)).get();
-      return snapshot.exists ? snapshot.data() : null;
+      const ref = users.doc(userDocumentId(email, dailyKey));
+      const snapshot = await ref.get();
+      return snapshot.exists ? ensureDailyNumber(ref) : null;
     },
     async toggleVisit(token, dailyKey) {
       const user = await getUserByToken(token);
@@ -963,7 +1064,7 @@ async function createFirestoreStore() {
       await Promise.all(open.map(async (visit) => {
         if (usersById.has(visit.user_id)) return;
         const user = await getUserById(visit.user_id);
-        if (user) usersById.set(visit.user_id, user.data());
+        if (user) usersById.set(visit.user_id, await ensureDailyNumber(user.ref));
       }));
       const threshold = Date.now() - 60000;
       return open.filter((visit) => usersById.has(visit.user_id)).map((visit) => {
@@ -984,14 +1085,16 @@ async function createFirestoreStore() {
     },
     async listRecords(today, date) {
       const [visitSnapshot, userSnapshot] = await Promise.all([visits.get(), users.get()]);
-      const names = new Map(userSnapshot.docs.map((doc) => [doc.data().id, doc.data().name]));
+      const usersById = new Map(userSnapshot.docs.map((doc) => [doc.data().id, doc.data()]));
+      const dailyNumbers = dailyVisitorNumberMap(userSnapshot.docs.map((doc) => doc.data()));
       return visitSnapshot.docs.map((doc) => doc.data())
         .filter((visit) => (visit.time_out || visit.daily_key < today) && (date === 'all' || visit.daily_key === date))
         .sort((left, right) => right.id - left.id)
-        .filter((visit) => names.has(visit.user_id))
+        .filter((visit) => usersById.has(visit.user_id))
         .map((visit) => ({
-          id: visit.id,
-          name: names.get(visit.user_id),
+          id: dailyNumbers.get(visit.user_id),
+          visitId: visit.id,
+          name: usersById.get(visit.user_id).name,
           currentArea: visit.current_area,
           currentIp: visit.current_ip,
           timeIn: visit.time_in,

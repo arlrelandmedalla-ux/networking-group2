@@ -159,7 +159,7 @@ function nextLocalMidnight() {
 
 async function qrResponse(user) {
   return {
-    id: user.id,
+    id: user.daily_number || user.id,
     name: user.name,
     token: user.qr_token,
     qrImageData: await QRCode.toDataURL(user.qr_token, { width: 240, margin: 2 }),

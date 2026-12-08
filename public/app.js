@@ -771,7 +771,7 @@ function rowHtml(user) {
   const timeOut = user.timeOut
     ? formatTime(user.timeOut)
     : '<span class="not-timed-out">Not timed out</span>';
-  return `<td>${user.id}</td><td>${escapeHtml(user.name)}</td><td>${escapeHtml(user.currentArea || 'Unmapped')}</td><td>${formatTime(user.timeIn)}</td><td>${timeOut}</td><td><button class="delete-record" type="button" data-id="${user.id}" aria-label="Delete visit record ${user.id}" title="Delete record"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16m-10 0V4h4v3m4 0-.8 13H6.8L6 7m3 3v7m6-7v7"></path></svg></button></td>`;
+  return `<td>${user.id}</td><td>${escapeHtml(user.name)}</td><td>${escapeHtml(user.currentArea || 'Unmapped')}</td><td>${formatTime(user.timeIn)}</td><td>${timeOut}</td><td><button class="delete-record" type="button" data-id="${user.visitId}" aria-label="Delete visit record ${user.id}" title="Delete record"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16m-10 0V4h4v3m4 0-.8 13H6.8L6 7m3 3v7m6-7v7"></path></svg></button></td>`;
 }
 let recordsDateFilter = 'all';
 async function loadRecords(date) {
