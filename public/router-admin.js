@@ -2,11 +2,17 @@ async function openRouterAdminWindow(ipAddress, pairingUrl, fetchImpl = (...args
   if (!pairingUrl) {
     throw new Error(`The collector has no local connection for ${ipAddress}. Run "npm run collector:install-startup" once on the laptop; npm run dev is not needed.`);
   }
+  const openUrl = new URL(pairingUrl);
+  openUrl.hostname = '127.0.0.1';
+  openUrl.pathname = '/open-admin';
+  openUrl.search = '';
+  openUrl.hash = '';
+  openUrl.searchParams.set('routerIp', ipAddress);
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   let response;
   try {
-    response = await fetchImpl(`${pairingUrl}/open-admin`, {
+    response = await fetchImpl(openUrl.toString(), {
       method: 'POST',
       cache: 'no-store',
       credentials: 'omit',

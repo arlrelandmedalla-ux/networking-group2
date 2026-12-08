@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const {
+  createAdminOpenServer,
   createPairingServer,
   findInterfaceForRouter,
   normalizeRemoteIpv4
@@ -35,14 +36,12 @@ test('pairing server exposes current-area detection only to the visitor site', a
   const allowedOrigin = 'https://tracker.example';
   let snapshot = { observedAt: Date.now(), devices: [] };
   const paired = [];
-  let openedRouterAdmin = 0;
   const server = createPairingServer({
     routerIp: '192.168.2.1',
     areaName: 'Area 1',
     allowedOrigin,
     getSnapshot: () => snapshot,
-    pairDevice: async (request) => paired.push(request),
-    openRouterAdmin: async () => { openedRouterAdmin += 1; }
+    pairDevice: async (request) => paired.push(request)
   });
   t.after(() => new Promise((resolve) => server.close(resolve)));
   await new Promise((resolve, reject) => {
@@ -98,26 +97,6 @@ test('pairing server exposes current-area detection only to the visitor site', a
   assert.equal(pairPreflight.status, 204);
   assert.match(pairPreflight.headers.get('access-control-allow-methods'), /POST/);
 
-  const openAdminUrl = statusUrl.replace('/status', '/open-admin');
-  const openAdminPreflight = await fetch(openAdminUrl, {
-    method: 'OPTIONS',
-    headers: {
-      Origin: allowedOrigin,
-      'Access-Control-Request-Method': 'POST',
-      'Access-Control-Request-Private-Network': 'true'
-    }
-  });
-  assert.equal(openAdminPreflight.status, 204);
-  assert.equal(openAdminPreflight.headers.get('access-control-allow-origin'), allowedOrigin);
-
-  const openAdminResponse = await fetch(openAdminUrl, {
-    method: 'POST',
-    headers: { Origin: allowedOrigin }
-  });
-  assert.equal(openAdminResponse.status, 202);
-  assert.deepEqual(await openAdminResponse.json(), { ok: true, opening: true });
-  assert.equal(openedRouterAdmin, 1);
-
   const pairResponse = await fetch(pairUrl, {
     method: 'POST',
     headers: { Origin: allowedOrigin }
@@ -136,11 +115,6 @@ test('pairing server exposes current-area detection only to the visitor site', a
 
   const unauthorized = await fetch(statusUrl, { headers: { Origin: 'https://other.example' } });
   assert.equal(unauthorized.status, 403);
-  const unauthorizedOpenAdmin = await fetch(openAdminUrl, {
-    method: 'POST',
-    headers: { Origin: 'https://other.example' }
-  });
-  assert.equal(unauthorizedOpenAdmin.status, 403);
 });
 
 test('router admin request responds before Chrome startup finishes and logs a launch error', async (t) => {
@@ -151,13 +125,15 @@ test('router admin request responds before Chrome startup finishes and logs a la
   t.after(() => { console.error = originalConsoleError; });
 
   let rejectOpening;
-  const server = createPairingServer({
-    routerIp: '192.168.3.1',
-    areaName: 'Area 2',
+  let openedRouterIp;
+  const server = createAdminOpenServer({
     allowedOrigin,
-    openRouterAdmin: () => new Promise((_resolve, reject) => {
-      rejectOpening = reject;
-    })
+    openRouterAdmin: (routerIp) => {
+      openedRouterIp = routerIp;
+      return new Promise((_resolve, reject) => {
+        rejectOpening = reject;
+      });
+    }
   });
   t.after(() => new Promise((resolve) => server.close(resolve)));
   await new Promise((resolve, reject) => {
@@ -165,9 +141,22 @@ test('router admin request responds before Chrome startup finishes and logs a la
     server.listen(0, '127.0.0.1', resolve);
   });
 
+  const openAdminUrl = `http://127.0.0.1:${server.address().port}/open-admin?routerIp=192.168.3.1`;
+  const preflight = await fetch(openAdminUrl, {
+    method: 'OPTIONS',
+    headers: {
+      Origin: allowedOrigin,
+      'Access-Control-Request-Method': 'POST',
+      'Access-Control-Request-Private-Network': 'true'
+    }
+  });
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get('access-control-allow-origin'), allowedOrigin);
+  assert.equal(preflight.headers.get('access-control-allow-private-network'), 'true');
+
   let responseReturned = false;
   let launchFinished = false;
-  const request = fetch(`http://127.0.0.1:${server.address().port}/open-admin`, {
+  const request = fetch(openAdminUrl, {
     method: 'POST',
     headers: { Origin: allowedOrigin }
   }).then((response) => {
@@ -185,11 +174,37 @@ test('router admin request responds before Chrome startup finishes and logs a la
   rejectOpening(new Error('Chrome launch failed.'));
   const response = await request;
 
+  assert.equal(openedRouterIp, '192.168.3.1');
   assert.equal(respondedBeforeLaunch, true);
   assert.equal(response.status, 202);
   assert.deepEqual(await response.json(), { ok: true, opening: true });
   await new Promise(setImmediate);
   assert.match(errors.join(' '), /Chrome launch failed/);
+});
+
+test('local admin-open server rejects malformed router IPs and untrusted origins', async (t) => {
+  const server = createAdminOpenServer({
+    allowedOrigin: 'https://tracker.example',
+    openRouterAdmin: () => assert.fail('invalid requests must not open a router')
+  });
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+
+  const baseUrl = `http://127.0.0.1:${server.address().port}/open-admin`;
+  const invalidIp = await fetch(`${baseUrl}?routerIp=not-an-ip`, {
+    method: 'POST',
+    headers: { Origin: 'https://tracker.example' }
+  });
+  assert.equal(invalidIp.status, 400);
+
+  const untrustedOrigin = await fetch(`${baseUrl}?routerIp=192.168.3.1`, {
+    method: 'POST',
+    headers: { Origin: 'https://attacker.example' }
+  });
+  assert.equal(untrustedOrigin.status, 403);
 });
 
 test('pairing server rejects stale snapshots', async (t) => {

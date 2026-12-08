@@ -3,7 +3,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const util = require('node:util');
 const { chromium } = require('playwright-core');
-const { createPairingServer, findInterfaceForRouter } = require('./router-pairing');
+const {
+  createAdminOpenServer,
+  createPairingServer,
+  findInterfaceForRouter
+} = require('./router-pairing');
 
 const localEnvPath = path.join(__dirname, '..', '.env.router-collector');
 const ipv4Pattern = /\b(?:\d{1,3}\.){3}\d{1,3}\b/;
@@ -425,6 +429,7 @@ async function main() {
 
   const baseUrl = new URL(appUrl).toString().replace(/\/+$/, '');
   const contexts = new Map();
+  const configuredRouters = new Map();
   const pairingSnapshots = new Map();
   const pairingServers = new Map();
   const processedRefreshRequests = new Map();
@@ -434,11 +439,37 @@ async function main() {
   const pendingNavigations = new Map();
   const failedNavigations = new Set();
   const pageOptions = { pendingPages, pendingNavigations, failedNavigations };
+  const adminOpenServer = createAdminOpenServer({
+    allowedOrigin: new URL(baseUrl).origin,
+    openRouterAdmin: (routerIp) => {
+      const router = configuredRouters.get(routerIp);
+      if (!router) throw new Error(`Router ${routerIp} is not configured.`);
+      return openCollectorRouterWindow(contexts, router.ipAddress, {
+        activatedRouters,
+        onClose: () => activatedRouters.delete(routerIp),
+        onNavigationError: (error) => console.error(
+          `${router.areaName} (${routerIp}) router page did not load: ${error.message}`
+        ),
+        pendingLaunches,
+        ...pageOptions
+      });
+    }
+  });
+  let adminOpenServerListening = false;
   let stopping = false;
   process.once('SIGINT', () => { stopping = true; });
   process.once('SIGTERM', () => { stopping = true; });
 
   try {
+    await new Promise((resolve, reject) => {
+      adminOpenServer.once('error', reject);
+      adminOpenServer.listen(pairingPort, '127.0.0.1', () => {
+        adminOpenServer.removeListener('error', reject);
+        adminOpenServerListening = true;
+        resolve();
+      });
+    });
+    console.log(`Router admin control endpoint is ready at http://127.0.0.1:${pairingPort}.`);
     console.log('Router collector is running in the background. Click a saved router IP in QR Admin to open and sign in to that router.');
     while (!stopping) {
       const cycleStartedAt = Date.now();
@@ -453,6 +484,8 @@ async function main() {
       }
       if (!routers.length) throw new Error('No router LAN IPs are configured in the admin dashboard.');
 
+      configuredRouters.clear();
+      for (const router of routers) configuredRouters.set(router.ipAddress, router);
       const configuredIps = new Set(routers.map((router) => router.ipAddress));
       for (const [ipAddress, context] of contexts) {
         if (!configuredIps.has(ipAddress)) {
@@ -494,15 +527,6 @@ async function main() {
             areaName: router.areaName,
             allowedOrigin: new URL(baseUrl).origin,
             getSnapshot: () => pairingSnapshots.get(router.ipAddress),
-            openRouterAdmin: () => openCollectorRouterWindow(contexts, router.ipAddress, {
-              activatedRouters,
-              onClose: () => activatedRouters.delete(router.ipAddress),
-              onNavigationError: (error) => console.error(
-                `${router.areaName} (${router.ipAddress}) router page did not load: ${error.message}`
-              ),
-              pendingLaunches,
-              ...pageOptions
-            }),
             pairDevice: ({ token, deviceId, routerIp }) => requestJson(baseUrl, secret, '/api/collector/pair', {
               method: 'POST',
               body: { token, deviceId, routerIp }
@@ -579,9 +603,15 @@ async function main() {
     } catch (error) {
       console.error(`Could not clear published phone-pairing URLs: ${error.message}`);
     }
+    const serverClosures = [...pairingServers.values()].map(
+      (pairing) => new Promise((resolve) => pairing.server.close(resolve))
+    );
+    if (adminOpenServerListening) {
+      serverClosures.push(new Promise((resolve) => adminOpenServer.close(resolve)));
+    }
     await Promise.all([
       ...[...contexts.values()].map((context) => context.close()),
-      ...[...pairingServers.values()].map((pairing) => new Promise((resolve) => pairing.server.close(resolve)))
+      ...serverClosures
     ]);
   }
 }

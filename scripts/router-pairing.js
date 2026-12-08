@@ -53,7 +53,7 @@ function sendPage(response, status, title, message) {
   response.end(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${htmlEscape(title)}</title><body><main><h1>${htmlEscape(title)}</h1><p>${htmlEscape(message)}</p></main></body></html>`);
 }
 
-function createPairingServer({ routerIp, areaName, getSnapshot, pairDevice, openRouterAdmin, allowedOrigin }) {
+function createPairingServer({ routerIp, areaName, getSnapshot, pairDevice, allowedOrigin }) {
   const allowedOrigins = new Set(Array.isArray(allowedOrigin) ? allowedOrigin : [allowedOrigin]);
 
   function corsHeaders(origin) {
@@ -134,8 +134,7 @@ function createPairingServer({ routerIp, areaName, getSnapshot, pairDevice, open
     const requestUrl = new URL(request.url || '/', 'http://localhost');
     const origin = request.headers.origin;
     const corsPath = requestUrl.pathname === '/status'
-      || requestUrl.pathname === '/pair'
-      || requestUrl.pathname === '/open-admin';
+      || requestUrl.pathname === '/pair';
     if (corsPath && request.method === 'OPTIONS') {
       if (!origin || !allowedOrigins.has(origin)) {
         return sendPage(response, 403, 'Not allowed', 'This endpoint only accepts requests from the configured visitor site.');
@@ -170,29 +169,6 @@ function createPairingServer({ routerIp, areaName, getSnapshot, pairDevice, open
       }, corsHeaders(origin));
     }
 
-    if (requestUrl.pathname === '/open-admin') {
-      if (!origin || !allowedOrigins.has(origin)) {
-        return sendPage(response, 403, 'Not allowed', 'This endpoint only accepts requests from the configured admin site.');
-      }
-      if (request.method !== 'POST') {
-        response.writeHead(405, { ...corsHeaders(origin), Allow: 'POST, OPTIONS' });
-        return response.end();
-      }
-      let opening;
-      try {
-        opening = openRouterAdmin();
-      } catch (error) {
-        return sendJson(response, 503, {
-          error: error.message || 'The collector could not open its router window.'
-        }, corsHeaders(origin));
-      }
-      Promise.resolve(opening).catch((error) => {
-        const message = error instanceof Error ? error.message : String(error);
-        console.error(`Could not open collector Chrome window for ${areaName} (${routerIp}): ${message}`);
-      });
-      return sendJson(response, 202, { ok: true, opening: true }, corsHeaders(origin));
-    }
-
     if (requestUrl.pathname === '/pair' && request.method === 'POST') {
       if (!origin || !allowedOrigins.has(origin)) {
         return sendPage(response, 403, 'Not allowed', 'This endpoint only accepts pairing requests from the configured visitor site.');
@@ -211,7 +187,70 @@ function createPairingServer({ routerIp, areaName, getSnapshot, pairDevice, open
   });
 }
 
+function createAdminOpenServer({ allowedOrigin, openRouterAdmin }) {
+  const allowedOrigins = new Set(Array.isArray(allowedOrigin) ? allowedOrigin : [allowedOrigin]);
+
+  function corsHeaders(origin) {
+    return {
+      'Access-Control-Allow-Origin': origin,
+      'Access-Control-Allow-Methods': 'POST, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type',
+      'Access-Control-Allow-Private-Network': 'true',
+      'Cache-Control': 'no-store',
+      Vary: 'Origin'
+    };
+  }
+
+  function sendJson(response, status, value, headers) {
+    response.writeHead(status, { ...headers, 'Content-Type': 'application/json; charset=utf-8' });
+    response.end(JSON.stringify(value));
+  }
+
+  return http.createServer((request, response) => {
+    const requestUrl = new URL(request.url || '/', 'http://localhost');
+    if (requestUrl.pathname !== '/open-admin') {
+      return sendPage(response, 404, 'Not found', 'This local endpoint only opens configured router windows.');
+    }
+
+    const origin = request.headers.origin;
+    if (request.method === 'OPTIONS') {
+      if (!origin || !allowedOrigins.has(origin)) {
+        return sendPage(response, 403, 'Not allowed', 'This endpoint only accepts requests from the configured admin site.');
+      }
+      response.writeHead(204, corsHeaders(origin));
+      return response.end();
+    }
+    if (!origin || !allowedOrigins.has(origin)) {
+      return sendPage(response, 403, 'Not allowed', 'This endpoint only accepts requests from the configured admin site.');
+    }
+    if (request.method !== 'POST') {
+      response.writeHead(405, { ...corsHeaders(origin), Allow: 'POST, OPTIONS' });
+      return response.end();
+    }
+
+    const routerIp = requestUrl.searchParams.get('routerIp');
+    if (ipv4Number(routerIp) === null) {
+      return sendJson(response, 400, { error: 'A valid router IP is required.' }, corsHeaders(origin));
+    }
+
+    let opening;
+    try {
+      opening = openRouterAdmin(routerIp);
+    } catch (error) {
+      return sendJson(response, 503, {
+        error: error.message || 'The collector could not open its router window.'
+      }, corsHeaders(origin));
+    }
+    Promise.resolve(opening).catch((error) => {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error(`Could not open collector Chrome window for ${routerIp}: ${message}`);
+    });
+    return sendJson(response, 202, { ok: true, opening: true }, corsHeaders(origin));
+  });
+}
+
 module.exports = {
+  createAdminOpenServer,
   createPairingServer,
   findInterfaceForRouter,
   normalizeRemoteIpv4

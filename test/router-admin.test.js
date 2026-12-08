@@ -8,14 +8,14 @@ test('focuses the collector-managed router window', async () => {
     calls.push(args);
     return {
       ok: true,
-      status: 200,
-      json: async () => ({ ok: true })
+      status: 202,
+      json: async () => ({ ok: true, opening: true })
     };
   });
 
   assert.equal(didOpen, true);
   assert.equal(calls.length, 1);
-  assert.equal(calls[0][0], 'http://192.168.2.100:3180/open-admin');
+  assert.equal(calls[0][0], 'http://127.0.0.1:3180/open-admin?routerIp=192.168.2.1');
   assert.deepEqual({
     method: calls[0][1].method,
     cache: calls[0][1].cache,
