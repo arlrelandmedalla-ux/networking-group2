@@ -121,6 +121,26 @@ test('collector opens the router page when a persistent context has no open tabs
   ]]);
 });
 
+test('collector selects a restored router tab that has the admin menu', async () => {
+  const routerIp = '192.168.3.1';
+  const stalePage = {
+    url: () => `http://${routerIp}/`,
+    frames: () => [stalePage],
+    locator: () => ({ innerText: async () => '' })
+  };
+  const readyPage = {
+    url: () => `http://${routerIp}/`,
+    frames: () => [readyPage],
+    locator: () => ({ innerText: async () => 'Basic Advanced Log out' })
+  };
+  const context = {
+    pages: () => [stalePage, readyPage],
+    newPage: async () => { throw new Error('Should reuse a restored router tab.'); }
+  };
+
+  assert.equal(await getOrCreateRouterPage(context, routerIp), readyPage);
+});
+
 test('collector shares one Chrome launch when a router is opened during a scan', async (t) => {
   const profileRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'qr-router-context-'));
   t.after(() => fs.rmSync(profileRoot, { recursive: true, force: true }));

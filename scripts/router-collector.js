@@ -329,6 +329,16 @@ function pageIsOnRouter(page, routerIp) {
   }
 }
 
+async function pageHasRouterMenu(page) {
+  for (const frame of getPageFrames(page)) {
+    const text = await frame.locator('body').innerText();
+    if (/\bBasic\b/.test(text) && /\bAdvanced\b/.test(text) && /\bLog out\b/.test(text)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 async function navigateRouterPage(page, routerIp, options = {}) {
   const pendingNavigations = options.pendingNavigations || new Map();
   const failedNavigations = options.failedNavigations || new Set();
@@ -355,7 +365,16 @@ async function getOrCreateRouterPage(context, routerIp, options = {}) {
   const pendingPages = options.pendingPages || new Map();
   const pendingNavigations = options.pendingNavigations || new Map();
   const failedNavigations = options.failedNavigations || new Set();
-  const page = context.pages()[0] || await singleFlight(
+  const pages = context.pages();
+  const routerPages = pages.filter((candidate) => pageIsOnRouter(candidate, routerIp));
+  let page;
+  for (const candidate of routerPages) {
+    if (await pageHasRouterMenu(candidate)) {
+      page = candidate;
+      break;
+    }
+  }
+  page = page || routerPages[0] || pages[0] || await singleFlight(
     pendingPages,
     routerIp,
     () => context.newPage()
