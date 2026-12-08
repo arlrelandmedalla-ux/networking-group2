@@ -157,12 +157,78 @@ function nextLocalMidnight() {
   return new Date(timestamp);
 }
 
+function escapeXml(value) {
+  return String(value).replace(/[&<>"']/g, (character) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&apos;'
+  })[character]);
+}
+
+function qrNameLines(value) {
+  const words = String(value).trim().split(/\s+/);
+  const lines = [];
+  let line = '';
+  words.forEach((word) => {
+    while (word.length > 30) {
+      if (line) {
+        lines.push(line);
+        line = '';
+      }
+      lines.push(word.slice(0, 30));
+      word = word.slice(30);
+    }
+    if (line && `${line} ${word}`.length > 30) {
+      lines.push(line);
+      line = word;
+    } else {
+      line = line ? `${line} ${word}` : word;
+    }
+  });
+  if (line) lines.push(line);
+  return lines.slice(0, 4);
+}
+
+async function qrPassSvg(user) {
+  const qrSvg = await QRCode.toString(user.qr_token, {
+    type: 'svg',
+    width: 320,
+    margin: 2,
+    color: { dark: '#07111f', light: '#ffffff' }
+  });
+  const svgMatch = qrSvg.match(/^<svg\b[^>]*viewBox="([^"]+)"[^>]*>([\s\S]*)<\/svg>/);
+  if (!svgMatch) throw new Error('Could not generate the downloadable QR code.');
+  const name = qrNameLines(user.name)
+    .map((line, index) => `<text x="240" y="${563 + index * 27}" text-anchor="middle" font-family="Arial, sans-serif" font-size="21" font-weight="700" fill="#10233b">${escapeXml(line)}</text>`)
+    .join('');
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="700" viewBox="0 0 480 700">
+  <rect x="1" y="1" width="478" height="698" rx="28" fill="#ffffff" stroke="#dce6f0" stroke-width="2"/>
+  <text x="240" y="55" text-anchor="middle" font-family="Arial, sans-serif" font-size="28" font-weight="700" fill="#10233b">GatePass</text>
+  <text x="240" y="83" text-anchor="middle" font-family="Arial, sans-serif" font-size="15" letter-spacing="2" fill="#56708c">DAILY VISITOR PASS</text>
+  <text x="240" y="123" text-anchor="middle" font-family="Arial, sans-serif" font-size="17" font-weight="700" fill="#10233b">DATE: ${escapeXml(user.daily_key)}</text>
+  <text x="240" y="150" text-anchor="middle" font-family="Arial, sans-serif" font-size="17" font-weight="700" fill="#10233b">VISITOR ID: ${escapeXml(user.daily_number ?? user.id)}</text>
+  <svg x="80" y="168" width="320" height="320" viewBox="${svgMatch[1]}" shape-rendering="crispEdges">${svgMatch[2]}</svg>
+  <text x="240" y="535" text-anchor="middle" font-family="Arial, sans-serif" font-size="13" letter-spacing="2" fill="#56708c">VISITOR NAME</text>
+  ${name}
+  <text x="240" y="680" text-anchor="middle" font-family="Arial, sans-serif" font-size="12" letter-spacing="1" fill="#56708c">VALID FOR THIS DATE ONLY</text>
+</svg>`;
+}
+
 async function qrResponse(user) {
+  const id = user.daily_number ?? user.id;
+  const [qrImageData, qrDownloadData] = await Promise.all([
+    QRCode.toDataURL(user.qr_token, { width: 240, margin: 2 }),
+    qrPassSvg(user).then((svg) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`)
+  ]);
   return {
-    id: user.daily_number || user.id,
+    id,
     name: user.name,
+    date: user.daily_key,
     token: user.qr_token,
-    qrImageData: await QRCode.toDataURL(user.qr_token, { width: 240, margin: 2 }),
+    qrImageData,
+    qrDownloadData,
     expiresAt: nextLocalMidnight().toISOString()
   };
 }
@@ -213,6 +279,21 @@ app.get('/api/qr/:token.png', asyncRoute(async (request, response) => {
   response.type('png').send(image);
 }));
 
+app.get('/api/qr/:token.svg', asyncRoute(async (request, response) => {
+  const store = await storePromise;
+  const user = await store.getUserByToken(request.params.token);
+  if (!user) return response.status(404).json({ error: 'QR code not found.' });
+  if (user.daily_key !== currentDayKey()) {
+    return response.status(410).json({ error: 'This QR code expired at midnight.' });
+  }
+  const svg = await qrPassSvg(user);
+  if (request.query.download === '1') {
+    const safeName = user.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'visitor';
+    response.attachment(`gatepass-${user.daily_key}-id-${user.daily_number ?? user.id}-${safeName}.svg`);
+  }
+  response.type('image/svg+xml').send(svg);
+}));
+
 app.post('/api/admin/scan', requireAdmin, asyncRoute(async (request, response) => {
   const token = String(request.body.token || '');
   const store = await storePromise;
@@ -220,6 +301,33 @@ app.post('/api/admin/scan', requireAdmin, asyncRoute(async (request, response) =
   if (result.code === 'not_found') return response.status(404).json({ error: 'QR code not found.' });
   if (result.code === 'expired') return response.status(410).json({ error: 'This QR code expired at midnight.' });
   response.status(result.action === 'time_in' ? 201 : 200).json(result);
+}));
+
+app.post('/api/admin/visitors/qr', requireAdmin, asyncRoute(async (request, response) => {
+  const name = String(request.body.name || '').trim();
+  const email = String(request.body.email || '').trim().toLowerCase();
+  if (!name || name.length > 100) {
+    return response.status(400).json({ error: 'Enter a name between 1 and 100 characters.' });
+  }
+  if (email.length > 254 || (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
+    return response.status(400).json({ error: 'Enter a valid email address or leave it blank.' });
+  }
+  const store = await storePromise;
+  const dailyKey = currentDayKey();
+  const result = email
+    ? await store.createOrGetVisitor({
+      name,
+      email,
+      dailyKey,
+      token: crypto.randomBytes(24).toString('base64url'),
+      ip: null
+    })
+    : await store.createGuestVisitor({
+      name,
+      dailyKey,
+      token: crypto.randomBytes(24).toString('base64url')
+    });
+  response.status(result.created ? 201 : 200).json(await qrResponse(result.user));
 }));
 
 app.get('/api/admin/me', (request, response) => response.json({ authenticated: Boolean(request.session.adminId) }));
@@ -552,7 +660,7 @@ app.get('/api/admin/collector/devices', requireAdmin, asyncRoute(async (request,
 
 app.get('/api/admin/active-users', requireAdmin, asyncRoute(async (request, response) => {
   const store = await storePromise;
-  response.json(await store.listActiveUsers(currentDayKey()));
+  response.set('Cache-Control', 'no-store').json(await store.listActiveUsers(currentDayKey()));
 }));
 
 app.get('/api/admin/records', requireAdmin, asyncRoute(async (request, response) => {

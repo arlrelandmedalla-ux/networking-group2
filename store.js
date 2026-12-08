@@ -281,7 +281,7 @@ function createSqliteStore(database) {
       database.exec('BEGIN IMMEDIATE');
       try {
         user = database.prepare(`
-          SELECT id, name, qr_token, daily_number FROM users WHERE email = ? AND daily_key = ?
+          SELECT id, name, qr_token, daily_number, daily_key FROM users WHERE email = ? AND daily_key = ?
         `).get(email, dailyKey);
         if (!user) {
           const dailyNumber = database.prepare(`
@@ -292,7 +292,13 @@ function createSqliteStore(database) {
             INSERT INTO users (name, email, daily_key, daily_number, qr_token, current_ip, current_area)
             VALUES (?, ?, ?, ?, ?, ?, ?)
           `).run(name, email, dailyKey, dailyNumber, token, ip, area);
-          user = { id: result.lastInsertRowid, daily_number: dailyNumber, name, qr_token: token };
+          user = {
+            id: result.lastInsertRowid,
+            daily_number: dailyNumber,
+            name,
+            qr_token: token,
+            daily_key: dailyKey
+          };
           created = true;
         }
         database.exec('COMMIT');
@@ -300,12 +306,38 @@ function createSqliteStore(database) {
         database.exec('ROLLBACK');
         if (!isUniqueConstraint(error)) throw error;
         user = database.prepare(`
-          SELECT id, name, qr_token, daily_number FROM users WHERE email = ? AND daily_key = ?
+          SELECT id, name, qr_token, daily_number, daily_key FROM users WHERE email = ? AND daily_key = ?
         `).get(email, dailyKey);
         if (!user) throw error;
       }
       if (ip) updateVisitorLocation(user.id, dailyKey, ip);
       return { user, created };
+    },
+    async createGuestVisitor({ name, dailyKey, token }) {
+      database.exec('BEGIN IMMEDIATE');
+      try {
+        const dailyNumber = database.prepare(`
+          SELECT COALESCE(MAX(daily_number), 0) + 1 AS nextNumber
+          FROM users WHERE daily_key = ?
+        `).get(dailyKey).nextNumber;
+        const result = database.prepare(`
+          INSERT INTO users (name, email, daily_key, daily_number, qr_token)
+          VALUES (?, '', ?, ?, ?)
+        `).run(name, dailyKey, dailyNumber, token);
+        const user = {
+          id: result.lastInsertRowid,
+          daily_number: dailyNumber,
+          name,
+          email: '',
+          daily_key: dailyKey,
+          qr_token: token
+        };
+        database.exec('COMMIT');
+        return { user, created: true };
+      } catch (error) {
+        database.exec('ROLLBACK');
+        throw error;
+      }
     },
     async getUserByToken(token) {
       return database.prepare('SELECT * FROM users WHERE qr_token = ?').get(token) || null;
@@ -392,7 +424,7 @@ function createSqliteStore(database) {
         error.code = 'ROUTER_NOT_CONFIGURED';
         throw error;
       }
-      const observedAt = timestamp();
+      const observedAt = new Date().toISOString();
       database.prepare(`
         INSERT INTO router_snapshots (router_ip, area_name, observed_at, devices_json)
         VALUES (?, ?, ?, ?)
@@ -501,19 +533,58 @@ function createSqliteStore(database) {
       return Boolean(result.changes);
     },
     async listActiveUsers(dailyKey) {
-      return database.prepare(`
-        SELECT users.daily_number AS id, users.name, users.email,
-          CASE
-            WHEN visits.current_ip IS NULL THEN 'Waiting for phone pairing'
-            WHEN visits.last_seen_at IS NULL OR datetime(visits.last_seen_at) < datetime('now', '-60 seconds')
-            THEN 'Disconnected'
-            ELSE visits.current_area
-          END AS currentArea,
-          visits.current_ip AS currentIp,
+      const users = database.prepare(`
+        SELECT users.id AS userId, COALESCE(users.daily_number, users.id) AS id,
+          users.name, users.email, visits.current_area AS currentArea,
+          visits.current_ip AS currentIp, visits.last_seen_at AS lastSeenAt,
           visits.time_in AS timeIn, visits.time_out AS timeOut
         FROM visits JOIN users ON users.id = visits.user_id
         WHERE visits.daily_key = ? AND visits.time_out IS NULL ORDER BY visits.id
       `).all(dailyKey);
+      const deviceEmails = new Map(database.prepare('SELECT device_id, email FROM device_bindings').all()
+        .map((binding) => [binding.device_id, binding.email]));
+      const latestLocations = new Map();
+      const snapshots = database.prepare(`
+        SELECT area_name, observed_at, devices_json FROM router_snapshots
+        ORDER BY observed_at, router_ip
+      `).all();
+      snapshots.forEach((snapshot) => {
+        const observedAt = timestampMilliseconds(snapshot.observed_at);
+        JSON.parse(snapshot.devices_json).forEach((device) => {
+          const email = deviceEmails.get(device.deviceId);
+          if (!email) return;
+          const current = latestLocations.get(email);
+          if (!current || observedAt >= current.observedAt) {
+            latestLocations.set(email, {
+              areaName: snapshot.area_name,
+              ipAddress: device.ipAddress,
+              observedAt
+            });
+          }
+        });
+      });
+      return users.map((user) => {
+        const location = latestLocations.get(user.email);
+        const lastSeenAt = location ? new Date(location.observedAt).toISOString() : user.lastSeenAt;
+        const lastSeen = timestampMilliseconds(lastSeenAt);
+        const currentIp = location?.ipAddress || user.currentIp;
+        const noPhoneInUse = !user.email;
+        const isDisconnected = currentIp
+          && (!Number.isFinite(lastSeen) || Date.now() - lastSeen > 60000);
+        return {
+          id: user.id,
+          name: user.name,
+          email: user.email,
+          currentArea: noPhoneInUse
+            ? 'No phone use'
+            : !currentIp
+            ? 'Waiting for phone pairing'
+            : isDisconnected ? 'Disconnected' : location?.areaName || user.currentArea,
+          currentIp: noPhoneInUse ? 'No phone use' : currentIp,
+          timeIn: user.timeIn,
+          timeOut: user.timeOut
+        };
+      });
     },
     async listRecords(today, date) {
       const query = `
@@ -816,6 +887,40 @@ async function createFirestoreStore() {
       if (ip) await this.updateVisitorLocation(user.id, dailyKey, ip);
       return { user, created: result.created };
     },
+    async createGuestVisitor({ name, dailyKey, token }) {
+      return firestore.runTransaction(async (transaction) => {
+        const [visitorCounter, dailyUsers] = await Promise.all([
+          transaction.get(counters.doc(`visitors-${dailyKey}`)),
+          transaction.get(users.where('daily_key', '==', dailyKey))
+        ]);
+        const usedNumbers = [...dailyVisitorNumberMap(
+          dailyUsers.docs.map((document) => document.data())
+        ).values()];
+        const counterValue = visitorCounter.exists ? Number(visitorCounter.data().nextId) - 1 : 0;
+        const dailyNumber = Math.max(0, ...usedNumbers, counterValue) + 1;
+        const id = await nextId(transaction, 'users');
+        const now = timestamp();
+        const user = {
+          id,
+          daily_number: dailyNumber,
+          name,
+          email: '',
+          daily_key: dailyKey,
+          email_daily_key: null,
+          qr_token: token,
+          active: 1,
+          current_ip: null,
+          current_area: null,
+          time_in: null,
+          time_out: null,
+          last_seen_at: now,
+          created_at: now
+        };
+        transaction.set(counters.doc(`visitors-${dailyKey}`), { nextId: dailyNumber + 1 });
+        transaction.create(users.doc(userDocumentId('', null, id)), user);
+        return { user, created: true };
+      });
+    },
     async getUserByToken(token) {
       const result = await users.where('qr_token', '==', token).limit(1).get();
       return result.empty ? null : ensureDailyNumber(result.docs[0].ref);
@@ -935,7 +1040,7 @@ async function createFirestoreStore() {
         throw error;
       }
       const areaName = routerSnapshot.data().area_name;
-      const observedAt = timestamp();
+      const observedAt = new Date().toISOString();
       await routerSnapshots.doc(routerIp).set({
         router_ip: routerIp,
         area_name: areaName,
@@ -1067,17 +1172,49 @@ async function createFirestoreStore() {
         if (user) usersById.set(visit.user_id, await ensureDailyNumber(user.ref));
       }));
       const threshold = Date.now() - 60000;
+      const [bindingSnapshot, routerSnapshot] = await Promise.all([
+        deviceBindings.get(),
+        routerSnapshots.get()
+      ]);
+      const emailByDevice = new Map(bindingSnapshot.docs.map((binding) => [
+        binding.id,
+        binding.data().email
+      ]));
+      const latestLocations = new Map();
+      routerSnapshot.docs.forEach((snapshot) => {
+        const data = snapshot.data();
+        const observedAt = timestampMilliseconds(data.observed_at);
+        data.devices.forEach((device) => {
+          const email = emailByDevice.get(device.deviceId);
+          if (!email) return;
+          const current = latestLocations.get(email);
+          if (!current || observedAt >= current.observedAt) {
+            latestLocations.set(email, {
+              areaName: data.area_name,
+              ipAddress: device.ipAddress,
+              observedAt
+            });
+          }
+        });
+      });
       return open.filter((visit) => usersById.has(visit.user_id)).map((visit) => {
         const user = usersById.get(visit.user_id);
-        const lastSeen = timestampMilliseconds(visit.last_seen_at);
+        const location = latestLocations.get(user.email);
+        const lastSeen = location ? location.observedAt : timestampMilliseconds(visit.last_seen_at);
+        const currentIp = location?.ipAddress || visit.current_ip;
+        const noPhoneInUse = !user.email;
         return {
           id: user.id,
           name: user.name,
           email: user.email,
-          currentArea: !visit.current_ip
+          currentArea: noPhoneInUse
+            ? 'No phone use'
+            : !currentIp
             ? 'Waiting for phone pairing'
-            : !Number.isFinite(lastSeen) || lastSeen < threshold ? 'Disconnected' : visit.current_area,
-          currentIp: visit.current_ip,
+            : !Number.isFinite(lastSeen) || lastSeen < threshold
+              ? 'Disconnected'
+              : location?.areaName || visit.current_area,
+          currentIp: noPhoneInUse ? 'No phone use' : currentIp,
           timeIn: visit.time_in,
           timeOut: visit.time_out
         };

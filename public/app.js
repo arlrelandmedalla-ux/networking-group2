@@ -72,7 +72,8 @@ function saveVisitorSession(registration = visitorRegistration, name = $('#name'
     registration: registration ? {
       id: registration.id,
       token: registration.token,
-      expiresAt: registration.expiresAt
+      expiresAt: registration.expiresAt,
+      date: registration.date
     } : null
   };
   try {
@@ -133,6 +134,7 @@ function restoreVisitorSession() {
       && /^[A-Za-z0-9_-]{32}$/.test(registration.token)
       && typeof registration.expiresAt === 'string'
       && Number.isFinite(Date.parse(registration.expiresAt))
+      && (registration.date === undefined || /^\d{4}-\d{2}-\d{2}$/.test(registration.date))
     ));
   if (!validSession) {
     const clearError = clearVisitorSession();
@@ -321,16 +323,18 @@ function showQrResult(registration) {
   visitorRegistration = {
     id: registration.id,
     token: registration.token,
-    expiresAt: registration.expiresAt
+    expiresAt: registration.expiresAt,
+    date: registration.date
   };
   $('#name').value = registration.name;
   const qrUrl = `/api/qr/${encodeURIComponent(registration.token)}.png`;
   const qrImage = registration.qrImageData || qrUrl;
   $('#qr-image').src = qrImage;
   const safeName = registration.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'visitor';
-  $('#download-qr').href = registration.qrImageData ? qrImage : `${qrUrl}?download=1`;
-  $('#download-qr').download = `area-qr-${safeName}.png`;
-  $('#qr-caption').textContent = `${registration.name} · ID ${registration.id} · Valid until midnight`;
+  const downloadUrl = `/api/qr/${encodeURIComponent(registration.token)}.svg?download=1`;
+  $('#download-qr').href = registration.qrDownloadData || downloadUrl;
+  $('#download-qr').download = `gatepass-${registration.date || 'daily'}-id-${registration.id}-${safeName}.svg`;
+  $('#qr-caption').textContent = `${registration.name} · ID ${registration.id}${registration.date ? ` · ${registration.date}` : ''} · Valid until midnight`;
   $('#register-form').classList.add('hidden');
   $('#qr-result').classList.remove('hidden');
   $('#user-message').textContent = '';
@@ -787,6 +791,9 @@ async function loadActiveUsers() {
   }
 }
 function escapeHtml(value) { const div = document.createElement('div'); div.textContent = value; return div.innerHTML; }
+function refreshTracking() {
+  return Promise.all([loadActiveUsers(), loadCollectorDevices()]);
+}
 function timestampMilliseconds(value) {
   if (typeof value !== 'string' || !value) return 0;
   const timestamp = Date.parse(value.replace(' ', 'T') + (value.includes('T') ? '' : 'Z'));
@@ -851,10 +858,9 @@ document.querySelectorAll('.side-nav[data-panel]').forEach((button) => button.ad
   if (button.dataset.panel === 'scanner-panel') startCamera();
   else stopCamera();
   if (button.dataset.panel === 'tracking-panel') {
-    loadActiveUsers().catch((error) => {
+    refreshTracking().catch((error) => {
       $('#last-updated').textContent = `Could not refresh tracking: ${error.message}`;
     });
-    loadCollectorDevices();
   }
   if (button.dataset.panel === 'records-panel') {
     loadRecords('all')
@@ -898,7 +904,7 @@ async function recordScan(value) {
   const action = result.action === 'time_in' ? 'Time in recorded.' : 'Time out recorded.';
   $('#scan-message').textContent = `${result.name}: ${action}`;
   $('#scan-token').value = '';
-  try { await loadActiveUsers(); }
+  try { await Promise.all([loadActiveUsers(), loadCollectorDevices()]); }
   catch (error) { $('#scan-message').textContent += ` Live visit list could not refresh: ${error.message}`; }
 }
 async function submitScan(value) {
@@ -911,6 +917,51 @@ $('#scan-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   try { await submitScan($('#scan-token').value.trim()); }
   catch (error) { $('#scan-message').textContent = error.message; }
+});
+$('#scan-file').addEventListener('change', async (event) => {
+  const input = event.currentTarget;
+  const file = input.files[0];
+  if (!file) return;
+  if (scanInProgress) {
+    $('#scan-message').textContent = 'A scan is already being processed. Please wait and try again.';
+    input.value = '';
+    return;
+  }
+  try {
+    await stopCamera();
+    await loadScannerLibrary();
+    qrScanner = qrScanner || new Html5Qrcode('qr-reader');
+    const decodedText = await qrScanner.scanFile(file, true);
+    await submitScan(decodedText);
+  } catch (error) {
+    $('#scan-message').textContent = `Could not read or process that QR image: ${error.message}`;
+  } finally {
+    input.value = '';
+  }
+});
+$('#admin-qr-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const message = $('#admin-qr-message');
+  const resultElement = $('#admin-qr-result');
+  message.textContent = '';
+  resultElement.classList.add('hidden');
+  try {
+    const registration = await api('/api/admin/visitors/qr', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: $('#admin-qr-name').value.trim(),
+        email: $('#admin-qr-email').value.trim()
+      })
+    });
+    const safeName = registration.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'visitor';
+    $('#admin-qr-image').src = registration.qrImageData;
+    $('#admin-qr-caption').textContent = `${registration.name} · ID ${registration.id} · ${registration.date} · Valid until midnight`;
+    $('#admin-qr-download').href = registration.qrDownloadData;
+    $('#admin-qr-download').download = `gatepass-${registration.date}-id-${registration.id}-${safeName}.svg`;
+    resultElement.classList.remove('hidden');
+  } catch (error) {
+    message.textContent = error.message;
+  }
 });
 async function startCamera() {
   scannerShouldRun = true;
@@ -1000,15 +1051,10 @@ setInterval(() => {
   if (!$('#dashboard').classList.contains('hidden')
     && !$('#tracking-panel').classList.contains('hidden')
     && document.visibilityState === 'visible') {
-    loadActiveUsers().catch((error) => {
+    refreshTracking().catch((error) => {
       $('#last-updated').textContent = `Could not refresh tracking: ${error.message}`;
     });
   }
 }, 3000);
-setInterval(() => {
-  if (!$('#dashboard').classList.contains('hidden')
-    && !$('#tracking-panel').classList.contains('hidden')
-    && document.visibilityState === 'visible') loadCollectorDevices();
-}, 10000);
 restoreVisitorSession();
 api('/api/admin/me').then((result) => { if (result.authenticated) showDashboard(); });

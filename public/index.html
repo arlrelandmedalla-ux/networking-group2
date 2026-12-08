@@ -245,8 +245,29 @@
                 <p class="muted">Each scan switches between time in and time out. Scanning again after time out starts a new visit record.</p>
                 <div id="qr-reader"></div>
                 <button id="start-camera" class="primary camera-button" type="button">Open camera</button>
+                <div class="scanner-upload">
+                  <label for="scan-file">Or upload a visitor QR image</label>
+                  <input id="scan-file" type="file" accept="image/*">
+                </div>
                 <form id="scan-form" class="scan-form"><label for="scan-token">QR token or QR URL</label><input id="scan-token" placeholder="Paste token or URL"><button class="primary" type="submit">Confirm scan</button></form>
                 <p id="scan-message" class="message" role="status"></p>
+              </div>
+              <div class="card scanner-card admin-qr-card">
+                <h3>Generate visitor QR</h3>
+                <p class="muted">Name is required. Email is optional. An existing email reuses today’s QR and ID; visitors signing in with it remain limited to one device.</p>
+                <form id="admin-qr-form" class="admin-qr-form">
+                  <label for="admin-qr-name">Visitor name</label>
+                  <input id="admin-qr-name" maxlength="100" required placeholder="e.g. Alex Rivera">
+                  <label for="admin-qr-email">Email address (optional)</label>
+                  <input id="admin-qr-email" type="email" maxlength="254" placeholder="visitor@example.com">
+                  <button class="primary" type="submit">Generate QR</button>
+                </form>
+                <div id="admin-qr-result" class="qr-result admin-qr-result hidden">
+                  <img id="admin-qr-image" alt="Generated visitor QR code">
+                  <p id="admin-qr-caption"></p>
+                  <a id="admin-qr-download" class="secondary download-button" href="#" download="gatepass-visitor-qr.png">Download QR</a>
+                </div>
+                <p id="admin-qr-message" class="message" role="status"></p>
               </div>
             </section>
             <section id="records-panel" class="admin-panel hidden">

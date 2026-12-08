@@ -146,6 +146,40 @@ test('visitor IDs and QR codes stay stable for a day and reset the next day', as
   assert.deepEqual(nextDayRecords.map((record) => record.id), [1]);
 });
 
+test('admin-generated guest passes receive unique daily IDs without an email', async (t) => {
+  const database = initializeSqlite(':memory:');
+  t.after(() => database.close());
+  const store = createSqliteStore(database);
+  const dailyKey = '2025-01-02';
+  const visitor = await store.createOrGetVisitor({
+    name: 'Registered Visitor',
+    email: 'registered@example.com',
+    dailyKey,
+    token: 'registered-token',
+    ip: null
+  });
+  const firstGuest = await store.createGuestVisitor({
+    name: 'Walk-in One',
+    dailyKey,
+    token: 'guest-token-one'
+  });
+  const secondGuest = await store.createGuestVisitor({
+    name: 'Walk-in Two',
+    dailyKey,
+    token: 'guest-token-two'
+  });
+
+  assert.equal(visitor.user.daily_number, 1);
+  assert.equal(firstGuest.user.daily_number, 2);
+  assert.equal(secondGuest.user.daily_number, 3);
+  assert.equal(firstGuest.user.email, '');
+  assert.equal((await store.getUserByToken(firstGuest.user.qr_token)).name, 'Walk-in One');
+  await store.toggleVisit(firstGuest.user.qr_token, dailyKey);
+  const activeGuest = (await store.listActiveUsers(dailyKey)).find((user) => user.id === firstGuest.user.daily_number);
+  assert.equal(activeGuest.currentArea, 'No phone use');
+  assert.equal(activeGuest.currentIp, 'No phone use');
+});
+
 test('existing SQLite visitor rows receive daily IDs on startup', (t) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'qr-area-daily-ids-'));
   const databasePath = path.join(directory, 'tracker.db');
@@ -230,8 +264,20 @@ test('router snapshots update linked visitor areas without browser heartbeats', 
   assert.equal(active.length, 1);
   assert.equal(active[0].currentArea, 'Area 1');
   assert.equal(active[0].currentIp, '192.168.2.102');
+  assert.equal(active[0].id, registration.user.daily_number);
   assert.equal((await store.listRouterSnapshots())[0].deviceId, device.deviceId);
   assert.equal((await store.listDeviceBindings())[0].email, 'linked@example.com');
+
+  await store.addRouter('192.168.3.1', 'Area 2');
+  await store.saveRouterSnapshot('192.168.3.1', [{ ...device, ipAddress: '192.168.3.102' }], dailyKey);
+  const movedVisitor = (await store.listActiveUsers(dailyKey))[0];
+  assert.equal(movedVisitor.currentArea, 'Area 2');
+  assert.equal(movedVisitor.currentIp, '192.168.3.102');
+  database.prepare("UPDATE visits SET last_seen_at = datetime('now', '-2 minutes') WHERE user_id = ?")
+    .run(registration.user.id);
+  const freshlyObservedVisitor = (await store.listActiveUsers(dailyKey))[0];
+  assert.equal(freshlyObservedVisitor.currentArea, 'Area 2');
+  assert.equal(freshlyObservedVisitor.currentIp, '192.168.3.102');
 
   const secondRegistration = await store.createOrGetVisitor({
     name: 'Second Visitor',
@@ -254,7 +300,7 @@ test('router snapshots update linked visitor areas without browser heartbeats', 
   assert.equal(visitors.find((user) => user.id === secondRegistration.user.id).currentIp, '192.168.2.103');
 
   await assert.rejects(
-    store.saveRouterSnapshot('192.168.3.1', [device], dailyKey),
+    store.saveRouterSnapshot('192.168.4.1', [device], dailyKey),
     (error) => error.code === 'ROUTER_NOT_CONFIGURED'
   );
   assert.equal(await store.deleteVisit(visit.visitId), true);

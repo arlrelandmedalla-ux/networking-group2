@@ -225,6 +225,7 @@ test('authenticated router snapshots update a visitor area without visitor heart
   assert.equal(heartbeat.response.status, 200);
   const active = await api('/api/admin/active-users', { cookie });
   assert.equal(active.data[0].email, 'visitor@example.com');
+  assert.equal(active.data[0].id, registration.data.id);
   assert.equal(active.data[0].currentArea, 'Area 1');
   assert.equal(active.data[0].currentIp, '192.168.2.102');
 
@@ -287,6 +288,7 @@ test('authenticated router snapshots update a visitor area without visitor heart
   });
   assert.equal(movedDeviceSnapshot.response.status, 200);
   const movedAutomatically = await api('/api/admin/active-users', { cookie });
+  assert.equal(movedAutomatically.data[0].id, registration.data.id);
   assert.equal(movedAutomatically.data[0].currentArea, 'Area 2');
   assert.equal(movedAutomatically.data[0].currentIp, '192.168.3.101');
 

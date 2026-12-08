@@ -124,6 +124,20 @@ test('HTTP API persists SQLite data and admin session across server restarts', a
   assert.equal(registration.response.status, 201);
   assert.equal(registration.data.id, 1);
   assert.match(registration.data.qrImageData, /^data:image\/png;base64,/);
+  assert.equal(registration.data.date.length, 10);
+  assert.match(registration.data.qrDownloadData, /^data:image\/svg\+xml;charset=utf-8,/);
+  const downloadableSvg = decodeURIComponent(registration.data.qrDownloadData.split(',')[1]);
+  assert.match(downloadableSvg, new RegExp(`DATE: ${registration.data.date}`));
+  assert.match(downloadableSvg, /VISITOR ID: 1/);
+  assert.match(downloadableSvg, /Test Visitor/);
+
+  const restoredQrDownload = await fetch(
+    `${baseUrl}/api/qr/${encodeURIComponent(registration.data.token)}.svg?download=1`
+  );
+  assert.equal(restoredQrDownload.status, 200);
+  assert.match(restoredQrDownload.headers.get('content-type'), /image\/svg\+xml/);
+  assert.match(restoredQrDownload.headers.get('content-disposition'), /\.svg/);
+  assert.match(await restoredQrDownload.text(), /VISITOR ID: 1/);
 
   const sameDayAccess = await api('/api/access', {
     method: 'POST',
@@ -154,6 +168,56 @@ test('HTTP API persists SQLite data and admin session across server restarts', a
   const setCookies = login.response.headers.getSetCookie();
   assert.ok(setCookies.some((value) => value.toLowerCase().includes('secure')));
   const cookie = setCookies.map((value) => value.split(';', 1)[0]).join('; ');
+
+  const generatedRegisteredQr = await api('/api/admin/visitors/qr', {
+    method: 'POST',
+    cookie,
+    body: { name: 'Admin Name', email: 'visitor@example.com' }
+  });
+  assert.equal(generatedRegisteredQr.response.status, 200);
+  assert.equal(generatedRegisteredQr.data.id, registration.data.id);
+  assert.equal(generatedRegisteredQr.data.token, registration.data.token);
+
+  const generatedGuestQr = await api('/api/admin/visitors/qr', {
+    method: 'POST',
+    cookie,
+    body: { name: 'Walk-in Visitor' }
+  });
+  assert.equal(generatedGuestQr.response.status, 201);
+  assert.equal(generatedGuestQr.data.id, 2);
+  assert.equal(generatedGuestQr.data.name, 'Walk-in Visitor');
+  assert.match(generatedGuestQr.data.qrImageData, /^data:image\/png;base64,/);
+  const generatedGuestPass = decodeURIComponent(generatedGuestQr.data.qrDownloadData.split(',')[1]);
+  assert.match(generatedGuestPass, /DATE: \d{4}-\d{2}-\d{2}/);
+  assert.match(generatedGuestPass, /VISITOR ID: 2/);
+  assert.match(generatedGuestPass, /Walk-in Visitor/);
+
+  const generatedEmailQr = await api('/api/admin/visitors/qr', {
+    method: 'POST',
+    cookie,
+    body: { name: 'Email Visitor', email: 'admin-created@example.com' }
+  });
+  assert.equal(generatedEmailQr.response.status, 201);
+  assert.equal(generatedEmailQr.data.id, 3);
+  const firstDeviceAccess = await api('/api/access', {
+    method: 'POST',
+    body: { email: 'admin-created@example.com', clientId: 'e'.repeat(64) }
+  });
+  assert.equal(firstDeviceAccess.data.registration.id, generatedEmailQr.data.id);
+  assert.equal(firstDeviceAccess.data.registration.token, generatedEmailQr.data.token);
+  const blockedSecondDevice = await api('/api/access', {
+    method: 'POST',
+    body: { email: 'admin-created@example.com', clientId: 'f'.repeat(64) }
+  });
+  assert.equal(blockedSecondDevice.response.status, 409);
+  assert.equal(blockedSecondDevice.data.code, 'VISITOR_SESSION_ACTIVE');
+
+  const invalidGeneratedQr = await api('/api/admin/visitors/qr', {
+    method: 'POST',
+    cookie,
+    body: { name: 'Walk-in Visitor', email: 'not-an-email' }
+  });
+  assert.equal(invalidGeneratedQr.response.status, 400);
 
   const router = await api('/api/admin/routers', {
     method: 'POST',
