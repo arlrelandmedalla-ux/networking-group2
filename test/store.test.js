@@ -148,9 +148,11 @@ test('visitor IDs and QR codes stay stable for a day and reset the next day', as
 
   const firstDayRecords = await store.listRecords('2025-01-04', firstVisitor.dailyKey);
   assert.deepEqual(firstDayRecords.map((record) => record.id).sort(), [1, 1, 2]);
+  assert.ok(firstDayRecords.every((record) => record.date === firstVisitor.dailyKey));
   assert.equal(new Set(firstDayRecords.filter((record) => record.id === 1).map((record) => record.visitId)).size, 2);
   const nextDayRecords = await store.listRecords('2025-01-04', '2025-01-03');
   assert.deepEqual(nextDayRecords.map((record) => record.id), [1]);
+  assert.equal(nextDayRecords[0].date, '2025-01-03');
 });
 
 test('admin-generated guest passes receive unique daily IDs without an email', async (t) => {

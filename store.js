@@ -657,6 +657,7 @@ function createSqliteStore(database) {
     async listRecords(today, date) {
       const query = `
         SELECT users.daily_number AS id, visits.id AS visitId, users.name,
+          visits.daily_key AS date,
           visits.current_area AS currentArea, visits.current_ip AS currentIp,
           visits.time_in AS timeIn, visits.time_out AS timeOut
         FROM visits JOIN users ON users.id = visits.user_id
@@ -1376,6 +1377,7 @@ async function createFirestoreStore() {
         .filter((visit) => usersById.has(visit.user_id))
         .map((visit) => ({
           id: dailyNumbers.get(visit.user_id),
+          date: visit.daily_key,
           visitId: visit.id,
           name: usersById.get(visit.user_id).name,
           currentArea: visit.current_area,

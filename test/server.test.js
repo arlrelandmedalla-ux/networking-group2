@@ -338,6 +338,7 @@ test('HTTP API persists SQLite data and admin session across server restarts', a
   const records = await api('/api/admin/records?date=all', { cookie });
   assert.equal(records.data.length, 2);
   assert.ok(records.data.every((record) => record.name === 'Test Visitor' && record.id === registration.data.id));
+  assert.ok(records.data.every((record) => record.date === registration.data.date));
   assert.equal(new Set(records.data.map((record) => record.visitId)).size, 2);
   const deletedVisit = await api(`/api/admin/records/${records.data[0].visitId}`, {
     method: 'DELETE',
