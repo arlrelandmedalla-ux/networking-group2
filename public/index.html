@@ -272,7 +272,14 @@
                 <button id="view-generated-qr-codes" class="secondary view-generated-qr-button" type="button">View generated QR codes</button>
                 <div id="generated-qr-list" class="generated-qr-list hidden">
                   <p id="generated-qr-message" class="message" role="status"></p>
-                  <div id="generated-qr-items" class="generated-qr-items"></div>
+                  <div id="generated-qr-items" class="generated-qr-name-list"></div>
+                  <div id="generated-qr-detail" class="generated-qr-detail hidden">
+                    <img id="generated-qr-detail-image" alt="Selected visitor QR code">
+                    <strong id="generated-qr-detail-name"></strong>
+                    <p id="generated-qr-detail-meta"></p>
+                    <a id="generated-qr-detail-download" class="secondary generated-qr-download" href="#" download>Download QR</a>
+                    <button id="generated-qr-detail-done" class="secondary done-button" type="button">Done</button>
+                  </div>
                 </div>
                 <p id="admin-qr-message" class="message" role="status"></p>
               </div>

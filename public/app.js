@@ -974,14 +974,18 @@ $('#admin-qr-form').addEventListener('submit', async (event) => {
         email: $('#admin-qr-email').value.trim()
       })
     });
+    scheduleGeneratedQrExpiry(registration.expiresAt);
     const safeName = registration.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'visitor';
     $('#admin-qr-image').src = registration.qrImageData;
     $('#admin-qr-caption').textContent = `${registration.name} · ID ${registration.id} · ${registration.date} · Valid until midnight`;
     $('#admin-qr-download').href = registration.qrDownloadData;
     $('#admin-qr-download').download = `gatepass-${registration.date}-id-${registration.id}-${safeName}.svg`;
+    $('#generated-qr-list').classList.add('hidden');
+    $('#view-generated-qr-codes').textContent = 'View generated QR codes';
     resultElement.classList.remove('hidden');
-    if (!$('#generated-qr-list').classList.contains('hidden')) loadGeneratedQrPasses();
+    $('#view-generated-qr-codes').classList.add('hidden');
   } catch (error) {
+    $('#view-generated-qr-codes').classList.remove('hidden');
     message.textContent = error.message;
   }
 });
@@ -991,31 +995,39 @@ function clearGeneratedQrView() {
   generatedQrExpiryTimer = undefined;
   $('#generated-qr-items').replaceChildren();
   $('#generated-qr-list').classList.add('hidden');
+  $('#generated-qr-detail').classList.add('hidden');
+  $('#generated-qr-detail-image').removeAttribute('src');
+  $('#generated-qr-detail-name').textContent = '';
+  $('#generated-qr-detail-meta').textContent = '';
+  $('#generated-qr-detail-download').removeAttribute('href');
   $('#view-generated-qr-codes').textContent = 'View generated QR codes';
   $('#generated-qr-message').textContent = '';
   $('#admin-qr-result').classList.add('hidden');
+  $('#view-generated-qr-codes').classList.remove('hidden');
   $('#admin-qr-form').reset();
 }
 
-function appendGeneratedQrCard(pass) {
+function scheduleGeneratedQrExpiry(expiresAt) {
+  const expiryTime = Date.parse(expiresAt);
+  if (!Number.isFinite(expiryTime)) throw new Error('The server returned an invalid QR expiry time.');
+  clearTimeout(generatedQrExpiryTimer);
+  generatedQrExpiryTimer = setTimeout(clearGeneratedQrView, Math.max(0, expiryTime - Date.now()));
+}
+
+function showGeneratedQrDetails(pass, selectedButton) {
+  $('#generated-qr-items').querySelectorAll('button').forEach((button) => {
+    button.setAttribute('aria-pressed', String(button === selectedButton));
+  });
   const safeName = pass.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'visitor';
-  const card = document.createElement('article');
-  card.className = 'generated-qr-card';
-  const image = document.createElement('img');
+  const image = $('#generated-qr-detail-image');
   image.src = pass.qrImageUrl;
   image.alt = `QR code for ${pass.name}, visitor ID ${pass.id}`;
-  image.loading = 'lazy';
-  const title = document.createElement('strong');
-  title.textContent = `ID ${pass.id} · ${pass.name}`;
-  const details = document.createElement('p');
-  details.textContent = `${pass.email || 'No email'} · ${pass.date}`;
-  const download = document.createElement('a');
-  download.className = 'secondary generated-qr-download';
+  $('#generated-qr-detail-name').textContent = pass.name;
+  $('#generated-qr-detail-meta').textContent = `ID ${pass.id} · ${pass.date}`;
+  const download = $('#generated-qr-detail-download');
   download.href = pass.qrDownloadUrl;
   download.download = `gatepass-${pass.date}-id-${pass.id}-${safeName}.svg`;
-  download.textContent = 'Download QR';
-  card.append(image, title, details, download);
-  $('#generated-qr-items').append(card);
+  $('#generated-qr-detail').classList.remove('hidden');
 }
 
 async function loadGeneratedQrPasses() {
@@ -1024,19 +1036,25 @@ async function loadGeneratedQrPasses() {
   const message = $('#generated-qr-message');
   button.disabled = true;
   section.classList.remove('hidden');
+  $('#generated-qr-items').replaceChildren();
+  $('#generated-qr-detail').classList.add('hidden');
   message.textContent = 'Loading today’s generated QR codes...';
   try {
     const result = await api('/api/admin/visitors/qr');
     if (!Array.isArray(result.passes)) throw new Error('The server returned an invalid generated QR list.');
-    $('#generated-qr-items').replaceChildren();
-    result.passes.forEach(appendGeneratedQrCard);
+    result.passes.forEach((pass) => {
+      const nameButton = document.createElement('button');
+      nameButton.className = 'secondary generated-qr-name';
+      nameButton.type = 'button';
+      nameButton.textContent = pass.name;
+      nameButton.setAttribute('aria-pressed', 'false');
+      nameButton.addEventListener('click', () => showGeneratedQrDetails(pass, nameButton));
+      $('#generated-qr-items').append(nameButton);
+    });
     message.textContent = result.passes.length
       ? `${result.passes.length} QR code${result.passes.length === 1 ? '' : 's'} generated today. This list clears at midnight.`
       : 'No visitor QR codes have been generated by the admin today.';
-    const expiresAt = Date.parse(result.expiresAt);
-    if (!Number.isFinite(expiresAt)) throw new Error('The server returned an invalid QR expiry time.');
-    clearTimeout(generatedQrExpiryTimer);
-    generatedQrExpiryTimer = setTimeout(clearGeneratedQrView, Math.max(0, expiresAt - Date.now()));
+    scheduleGeneratedQrExpiry(result.expiresAt);
   } catch (error) {
     message.textContent = `Could not load generated QR codes: ${error.message}`;
   } finally {
@@ -1047,7 +1065,15 @@ async function loadGeneratedQrPasses() {
 $('#admin-qr-done').addEventListener('click', () => {
   $('#admin-qr-result').classList.add('hidden');
   $('#admin-qr-form').reset();
+  $('#view-generated-qr-codes').classList.remove('hidden');
   $('#admin-qr-name').focus();
+});
+$('#generated-qr-detail-done').addEventListener('click', () => {
+  $('#generated-qr-detail').classList.add('hidden');
+  $('#generated-qr-detail-image').removeAttribute('src');
+  $('#generated-qr-items').querySelectorAll('button').forEach((button) => {
+    button.setAttribute('aria-pressed', 'false');
+  });
 });
 $('#view-generated-qr-codes').addEventListener('click', () => {
   const section = $('#generated-qr-list');
