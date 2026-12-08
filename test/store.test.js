@@ -10,6 +10,7 @@ const {
   createStore,
   dailyVisitorId,
   initializeSqlite,
+  selectEmailVisitorDocument,
   userDocumentId
 } = require('../store');
 
@@ -189,6 +190,14 @@ test('admin-generated guest passes receive unique daily IDs without an email', a
 test('active tracking uses the daily QR ID instead of the global user ID', () => {
   assert.equal(dailyVisitorId({ id: 22, daily_number: 1 }), 1);
   assert.equal(dailyVisitorId({ id: 22, daily_number: null }), 22);
+});
+
+test('email login prefers its existing admin-generated pass when duplicate records exist', () => {
+  const document = (data) => ({ data: () => data });
+  const mobileRecord = document({ id: 7, daily_number: 7, admin_generated: false });
+  const adminPass = document({ id: 6, daily_number: 6, admin_generated: true });
+
+  assert.equal(selectEmailVisitorDocument([mobileRecord, adminPass]), adminPass);
 });
 
 test('admin-generated QR history is unique and limited to the requested day', async (t) => {

@@ -80,6 +80,16 @@ function dailyVisitorId(user) {
     : user.id;
 }
 
+function selectEmailVisitorDocument(documents) {
+  return [...documents].sort((left, right) => {
+    const leftUser = left.data();
+    const rightUser = right.data();
+    return Number(rightUser.admin_generated === true) - Number(leftUser.admin_generated === true)
+      || dailyVisitorId(leftUser) - dailyVisitorId(rightUser)
+      || Number(leftUser.id) - Number(rightUser.id);
+  })[0] || null;
+}
+
 function initializeSqlite(databasePath = process.env.SQLITE_DATABASE_PATH
   || (process.env.VERCEL ? '/tmp/tracker.db' : path.join(__dirname, 'tracker.db'))) {
   const database = new DatabaseSync(databasePath);
@@ -870,9 +880,20 @@ async function createFirestoreStore() {
     async createOrGetVisitor({ name, email, dailyKey, token, ip }) {
       const area = await getAreaForIp(ip);
       const ref = users.doc(userDocumentId(email, dailyKey));
+      const emailDailyKey = `${email}|${dailyKey}`;
       const result = await firestore.runTransaction(async (transaction) => {
         const existing = await transaction.get(ref);
-        if (existing.exists) return { user: existing.data(), created: false };
+        const matchingEmailSnapshot = await transaction.get(
+          users.where('email_daily_key', '==', emailDailyKey)
+        );
+        const matchingEmailDocuments = [...matchingEmailSnapshot.docs];
+        if (existing.exists && !matchingEmailDocuments.some((document) => document.ref.path === ref.path)) {
+          matchingEmailDocuments.push(existing);
+        }
+        const matchingEmailDocument = selectEmailVisitorDocument(matchingEmailDocuments);
+        if (matchingEmailDocument) {
+          return { user: matchingEmailDocument.data(), created: false };
+        }
         const [visitorCounter, dailyUsers] = await Promise.all([
           transaction.get(counters.doc(`visitors-${dailyKey}`)),
           transaction.get(users.where('daily_key', '==', dailyKey))
@@ -945,7 +966,21 @@ async function createFirestoreStore() {
       });
     },
     async markAdminGeneratedPass(user) {
-      const ref = users.doc(userDocumentId(user.email, user.daily_key, user.id));
+      const canonicalRef = users.doc(userDocumentId(user.email, user.daily_key, user.id));
+      const canonicalSnapshot = await canonicalRef.get();
+      let ref = canonicalSnapshot.exists
+        && Number(canonicalSnapshot.data().id) === Number(user.id)
+        ? canonicalRef
+        : null;
+      if (!ref) {
+        const matchingEmailSnapshot = await users
+          .where('email_daily_key', '==', `${user.email}|${user.daily_key}`)
+          .get();
+        const matchingDocument = matchingEmailSnapshot.docs
+          .find((document) => Number(document.data().id) === Number(user.id));
+        if (matchingDocument) ref = matchingDocument.ref;
+      }
+      if (!ref) throw new Error('Generated visitor pass was not found for this day.');
       await ref.update({ admin_generated: true });
       return { ...user, admin_generated: true };
     },
@@ -962,7 +997,15 @@ async function createFirestoreStore() {
     async getUserByEmailDay(email, dailyKey) {
       const ref = users.doc(userDocumentId(email, dailyKey));
       const snapshot = await ref.get();
-      return snapshot.exists ? ensureDailyNumber(ref) : null;
+      const matchingEmailSnapshot = await users
+        .where('email_daily_key', '==', `${email}|${dailyKey}`)
+        .get();
+      const matchingEmailDocuments = [...matchingEmailSnapshot.docs];
+      if (snapshot.exists && !matchingEmailDocuments.some((document) => document.ref.path === ref.path)) {
+        matchingEmailDocuments.push(snapshot);
+      }
+      const matchingDocument = selectEmailVisitorDocument(matchingEmailDocuments);
+      return matchingDocument ? ensureDailyNumber(matchingDocument.ref) : null;
     },
     async toggleVisit(token, dailyKey) {
       const user = await getUserByToken(token);
@@ -1315,5 +1358,6 @@ module.exports = {
   createSqliteStore,
   initializeSqlite,
   userDocumentId,
-  dailyVisitorId
+  dailyVisitorId,
+  selectEmailVisitorDocument
 };
