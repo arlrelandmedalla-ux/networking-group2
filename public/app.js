@@ -333,9 +333,9 @@ function showQrResult(registration) {
   const qrImage = registration.qrImageData || qrUrl;
   $('#qr-image').src = qrImage;
   const safeName = registration.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'visitor';
-  const downloadUrl = `/api/qr/${encodeURIComponent(registration.token)}.svg?download=1`;
-  $('#download-qr').href = registration.qrDownloadData || downloadUrl;
-  $('#download-qr').download = `gatepass-${registration.date || 'daily'}-id-${registration.id}-${safeName}.svg`;
+  const downloadUrl = `/api/qr/${encodeURIComponent(registration.token)}.png?download=1`;
+  $('#download-qr').href = downloadUrl;
+  $('#download-qr').download = `gatepass-${registration.date || 'daily'}-id-${registration.id}-${safeName}.png`;
   $('#qr-caption').textContent = `${registration.name} · ID ${registration.id}${registration.date ? ` · ${registration.date}` : ''} · Valid until midnight`;
   $('#register-form').classList.add('hidden');
   $('#qr-result').classList.remove('hidden');
@@ -991,8 +991,8 @@ $('#admin-qr-form').addEventListener('submit', async (event) => {
     const safeName = registration.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'visitor';
     $('#admin-qr-image').src = registration.qrImageData;
     $('#admin-qr-caption').textContent = `${registration.name} · ID ${registration.id} · ${registration.date} · Valid until midnight`;
-    $('#admin-qr-download').href = registration.qrDownloadData;
-    $('#admin-qr-download').download = `gatepass-${registration.date}-id-${registration.id}-${safeName}.svg`;
+    $('#admin-qr-download').href = `/api/qr/${encodeURIComponent(registration.token)}.png?download=1`;
+    $('#admin-qr-download').download = `gatepass-${registration.date}-id-${registration.id}-${safeName}.png`;
     $('#generated-qr-list').classList.add('hidden');
     $('#view-generated-qr-codes').textContent = 'View generated QR codes';
     resultElement.classList.remove('hidden');
@@ -1039,7 +1039,7 @@ function showGeneratedQrDetails(pass, selectedButton) {
   $('#generated-qr-detail-meta').textContent = `ID ${pass.id} · ${pass.date}`;
   const download = $('#generated-qr-detail-download');
   download.href = pass.qrDownloadUrl;
-  download.download = `gatepass-${pass.date}-id-${pass.id}-${safeName}.svg`;
+  download.download = `gatepass-${pass.date}-id-${pass.id}-${safeName}.png`;
   $('#generated-qr-detail').classList.remove('hidden');
 }
 

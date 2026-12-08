@@ -218,17 +218,13 @@ async function qrPassSvg(user) {
 
 async function qrResponse(user) {
   const id = user.daily_number ?? user.id;
-  const [qrImageData, qrDownloadData] = await Promise.all([
-    QRCode.toDataURL(user.qr_token, { width: 240, margin: 2 }),
-    qrPassSvg(user).then((svg) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`)
-  ]);
+  const qrImageData = await QRCode.toDataURL(user.qr_token, { width: 240, margin: 2 });
   return {
     id,
     name: user.name,
     date: user.daily_key,
     token: user.qr_token,
     qrImageData,
-    qrDownloadData,
     expiresAt: nextLocalMidnight().toISOString()
   };
 }
@@ -282,7 +278,7 @@ app.get('/api/qr/:token.png', asyncRoute(async (request, response) => {
   }
   if (request.query.download === '1') {
     const safeName = user.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'visitor';
-    response.attachment(`area-qr-${safeName}.png`);
+    response.attachment(`gatepass-${user.daily_key}-id-${user.daily_number ?? user.id}-${safeName}.png`);
   }
   response.type('png').send(image);
 }));
@@ -329,7 +325,7 @@ app.get('/api/admin/visitors/qr', requireAdmin, asyncRoute(async (request, respo
         date: user.daily_key,
         token: user.qr_token,
         qrImageUrl: `/api/qr/${token}.png`,
-        qrDownloadUrl: `/api/qr/${token}.svg?download=1`
+        qrDownloadUrl: `/api/qr/${token}.png?download=1`
       };
     })
   });
