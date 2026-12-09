@@ -417,6 +417,14 @@ test('visitor account lock blocks other browsers until midnight', async (t) => {
     ipAddress: '192.168.2.103',
     connectionType: 'Wireless'
   };
+  const visitor = await store.createOrGetVisitor({
+    name: 'Returning Visitor',
+    email: 'visitor@example.com',
+    dailyKey: today,
+    token: 'visitor-today-token',
+    ip: null
+  });
+  await store.toggleVisit(visitor.user.qr_token, today);
   await store.addRouter('192.168.2.1', 'Area 1');
   await store.saveRouterSnapshot('192.168.2.1', [firstDevice, secondDevice], today);
 
@@ -440,7 +448,22 @@ test('visitor account lock blocks other browsers until midnight', async (t) => {
 
   await store.claimVisitorSession('visitor@example.com', tomorrow, 'e'.repeat(64));
   assert.equal(await store.getVisitorSessionClientId('visitor@example.com', tomorrow), 'e'.repeat(64));
-  assert.deepEqual(await store.listDeviceBindingIdsForVisitor('visitor@example.com'), []);
+  assert.deepEqual(
+    (await store.listDeviceBindingIdsForVisitor('visitor@example.com')).sort(),
+    [firstDevice.deviceId, secondDevice.deviceId].sort()
+  );
   await store.bindDeviceToVisitor(secondDevice.deviceId, 'visitor@example.com', tomorrow, '192.168.2.1', 'e'.repeat(64));
-  assert.deepEqual(await store.listDeviceBindingIdsForVisitor('visitor@example.com'), [secondDevice.deviceId]);
+  assert.deepEqual(
+    (await store.listDeviceBindingIdsForVisitor('visitor@example.com')).sort(),
+    [firstDevice.deviceId, secondDevice.deviceId].sort()
+  );
+  const nextDayVisitor = await store.createOrGetVisitor({
+    name: 'Returning Visitor',
+    email: 'visitor@example.com',
+    dailyKey: tomorrow,
+    token: 'visitor-tomorrow-token',
+    ip: null
+  });
+  await store.toggleVisit(nextDayVisitor.user.qr_token, tomorrow);
+  assert.equal((await store.listActiveUsers(tomorrow))[0].currentArea, 'Area 1');
 });

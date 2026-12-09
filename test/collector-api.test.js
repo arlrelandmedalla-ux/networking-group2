@@ -283,6 +283,9 @@ test('authenticated router snapshots update a visitor area without visitor heart
   assert.equal(secondPairingLinks.data.links.length, 2);
   assert.deepEqual(secondPairingLinks.data.areas, ['Area 1', 'Area 2']);
   assert.deepEqual(secondPairingLinks.data.pairedDeviceIds, [device.deviceId]);
+  const unscannedTracking = await api('/api/admin/tracking', { cookie });
+  assert.equal(unscannedTracking.data.collector.routerSnapshotsFresh, false);
+  assert.equal(unscannedTracking.data.activeUsers[0].currentArea, 'Area 1');
 
   const movedDeviceSnapshot = await api('/api/collector/snapshot', {
     method: 'POST',
@@ -375,6 +378,19 @@ test('authenticated router snapshots update a visitor area without visitor heart
   const moved = await api('/api/admin/active-users', { cookie });
   assert.equal(moved.data[0].currentArea, 'Area 2');
   assert.equal(moved.data[0].currentIp, '192.168.3.102');
+
+  for (const routerIp of ['192.168.2.1', '192.168.3.1']) {
+    const disconnectedSnapshot = await api('/api/collector/snapshot', {
+      method: 'POST',
+      secret: collectorSecret,
+      body: { routerIp, devices: [] }
+    });
+    assert.equal(disconnectedSnapshot.response.status, 200);
+  }
+  const disconnectedTracking = await api('/api/admin/tracking', { cookie });
+  assert.equal(disconnectedTracking.data.collector.routerSnapshotsFresh, true);
+  assert.equal(disconnectedTracking.data.activeUsers[0].currentArea, 'Disconnected');
+  assert.equal(disconnectedTracking.data.activeUsers[0].currentIp, '192.168.3.102');
 
   const statusDatabase = new DatabaseSync(databasePath);
   statusDatabase.prepare("UPDATE routers SET pairing_updated_at = datetime('now', '-2 minutes')").run();

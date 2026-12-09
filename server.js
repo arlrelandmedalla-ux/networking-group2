@@ -692,9 +692,10 @@ app.post('/api/collector/pair', requireCollector, asyncRoute(async (request, res
 }));
 
 async function getCollectorDevicesPayload(store) {
-  const [devices, routers] = await Promise.all([
+  const [devices, routers, routerSnapshotStatuses] = await Promise.all([
     store.listRouterSnapshots(),
-    store.listRouters()
+    store.listRouters(),
+    store.listRouterSnapshotStatuses()
   ]);
   const lastCollector = routers
     .map((router) => ({
@@ -704,9 +705,17 @@ async function getCollectorDevicesPayload(store) {
     .filter((entry) => Number.isFinite(entry.observedAt))
     .sort((left, right) => right.observedAt - left.observedAt)[0];
   const age = lastCollector ? Date.now() - lastCollector.observedAt : Infinity;
+  const routerSnapshotsFresh = routers.length > 0
+    && routerSnapshotStatuses.length === routers.length
+    && routerSnapshotStatuses.every((router) => {
+      const observedAt = timestampMilliseconds(router.observedAt);
+      const snapshotAge = Date.now() - observedAt;
+      return Number.isFinite(observedAt) && snapshotAge >= -30000 && snapshotAge <= 60000;
+    });
   return {
     enabled: collectorTrackingEnabled,
     collectorOnline: collectorTrackingEnabled && age >= -30000 && age <= 60000,
+    routerSnapshotsFresh,
     lastCollectorSeenAt: lastCollector?.value || null,
     devices
   };
@@ -720,13 +729,23 @@ app.get('/api/admin/collector/devices', requireAdmin, asyncRoute(async (request,
 app.get('/api/admin/tracking', requireAdmin, asyncRoute(async (request, response) => {
   const store = await storePromise;
   const collector = await getCollectorDevicesPayload(store);
-  const activeUsers = await store.listActiveUsers(currentDayKey(), collector.devices);
+  const activeUsers = await store.listActiveUsers(
+    currentDayKey(),
+    collector.devices,
+    collector.routerSnapshotsFresh
+  );
   response.set('Cache-Control', 'no-store').json({ activeUsers, collector });
 }));
 
 app.get('/api/admin/active-users', requireAdmin, asyncRoute(async (request, response) => {
   const store = await storePromise;
-  response.set('Cache-Control', 'no-store').json(await store.listActiveUsers(currentDayKey()));
+  const collector = await getCollectorDevicesPayload(store);
+  const activeUsers = await store.listActiveUsers(
+    currentDayKey(),
+    collector.devices,
+    collector.routerSnapshotsFresh
+  );
+  response.set('Cache-Control', 'no-store').json(activeUsers);
 }));
 
 app.get('/api/admin/records', requireAdmin, asyncRoute(async (request, response) => {

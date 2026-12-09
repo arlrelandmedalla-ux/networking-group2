@@ -520,6 +520,13 @@ function createSqliteStore(database) {
         observedAt: snapshot.observedAt
       })));
     },
+    async listRouterSnapshotStatuses() {
+      return database.prepare(`
+        SELECT routers.ip_address AS ipAddress, router_snapshots.observed_at AS observedAt
+        FROM routers LEFT JOIN router_snapshots ON router_snapshots.router_ip = routers.ip_address
+        ORDER BY routers.id
+      `).all();
+    },
     async listDeviceBindings() {
       return database.prepare(`
         SELECT device_id AS deviceId, email, device_suffix AS deviceSuffix,
@@ -546,7 +553,6 @@ function createSqliteStore(database) {
         `).get(email, dailyKey);
         if (existingLock && existingLock.client_id !== clientId) throw visitorSessionConflict();
         if (!existingLock) {
-          database.prepare('DELETE FROM device_bindings WHERE email = ?').run(email);
           database.prepare(`
             INSERT INTO visitor_session_locks (email, daily_key, client_id)
             VALUES (?, ?, ?)
@@ -600,7 +606,7 @@ function createSqliteStore(database) {
       const result = database.prepare('DELETE FROM device_bindings WHERE device_id = ?').run(deviceId);
       return Boolean(result.changes);
     },
-    async listActiveUsers(dailyKey, routerDevices) {
+    async listActiveUsers(dailyKey, routerDevices, routerSnapshotsFresh = false) {
       const users = database.prepare(`
         SELECT users.id AS userId, COALESCE(users.daily_number, users.id) AS id,
           users.name, users.email, visits.current_area AS currentArea,
@@ -611,6 +617,7 @@ function createSqliteStore(database) {
       `).all(dailyKey);
       const deviceEmails = new Map(database.prepare('SELECT device_id, email FROM device_bindings').all()
         .map((binding) => [binding.device_id, binding.email]));
+      const visitorEmailsWithDevices = new Set(deviceEmails.values());
       const latestLocations = new Map();
       const devices = routerDevices || database.prepare(`
         SELECT area_name AS areaName, observed_at AS observedAt, devices_json AS devicesJson
@@ -639,8 +646,10 @@ function createSqliteStore(database) {
         const lastSeen = timestampMilliseconds(lastSeenAt);
         const currentIp = location?.ipAddress || user.currentIp;
         const noPhoneInUse = !user.email;
-        const isDisconnected = currentIp
-          && (!Number.isFinite(lastSeen) || Date.now() - lastSeen > 60000);
+        const isDisconnected = currentIp && (
+          (!Number.isFinite(lastSeen) || Date.now() - lastSeen > 60000)
+          || (routerSnapshotsFresh && visitorEmailsWithDevices.has(user.email) && !location)
+        );
         return {
           id: user.id,
           name: user.name,
@@ -1216,6 +1225,20 @@ async function createFirestoreStore() {
         }));
       });
     },
+    async listRouterSnapshotStatuses() {
+      const [routerSnapshot, snapshotCollection] = await Promise.all([
+        routers.get(),
+        routerSnapshots.get()
+      ]);
+      const observedAtByRouter = new Map(snapshotCollection.docs.map((snapshot) => [
+        snapshot.id,
+        snapshot.data().observed_at || null
+      ]));
+      return routerSnapshot.docs.map((router) => ({
+        ipAddress: router.data().ip_address,
+        observedAt: observedAtByRouter.get(router.id) || null
+      })).sort((left, right) => left.ipAddress.localeCompare(right.ipAddress));
+    },
     async listDeviceBindings() {
       const snapshot = await deviceBindings.get();
       return snapshot.docs.map((document) => ({
@@ -1237,15 +1260,11 @@ async function createFirestoreStore() {
     async claimVisitorSession(email, dailyKey, clientId) {
       const lockRef = visitorSessionLocks.doc(visitorSessionDocumentId(email, dailyKey));
       await firestore.runTransaction(async (transaction) => {
-        const [lockSnapshot, emailBindings] = await Promise.all([
-          transaction.get(lockRef),
-          transaction.get(deviceBindings.where('email', '==', email))
-        ]);
+        const lockSnapshot = await transaction.get(lockRef);
         if (lockSnapshot.exists && lockSnapshot.data().client_id !== clientId) {
           throw visitorSessionConflict();
         }
         if (!lockSnapshot.exists) {
-          for (const binding of emailBindings.docs) transaction.delete(binding.ref);
           transaction.set(lockRef, {
             email,
             daily_key: dailyKey,
@@ -1311,7 +1330,7 @@ async function createFirestoreStore() {
       await ref.delete();
       return true;
     },
-    async listActiveUsers(dailyKey, routerDevices) {
+    async listActiveUsers(dailyKey, routerDevices, routerSnapshotsFresh = false) {
       const snapshot = await visits.where('daily_key', '==', dailyKey).get();
       const open = snapshot.docs.map((doc) => doc.data()).filter((visit) => !visit.time_out);
       const usersById = new Map();
@@ -1326,6 +1345,7 @@ async function createFirestoreStore() {
         binding.id,
         binding.data().email
       ]));
+      const visitorEmailsWithDevices = new Set(emailByDevice.values());
       const latestLocations = new Map();
       const devices = routerDevices || (await routerSnapshots.get()).docs.flatMap((snapshot) => {
         const data = snapshot.data();
@@ -1354,6 +1374,9 @@ async function createFirestoreStore() {
         const lastSeen = location ? location.observedAt : timestampMilliseconds(visit.last_seen_at);
         const currentIp = location?.ipAddress || visit.current_ip;
         const noPhoneInUse = !user.email;
+        const deviceMissingFromFreshSnapshots = routerSnapshotsFresh
+          && visitorEmailsWithDevices.has(user.email)
+          && !location;
         return {
           id: dailyVisitorId(user),
           name: user.name,
@@ -1362,7 +1385,7 @@ async function createFirestoreStore() {
             ? 'No phone use'
             : !currentIp
             ? 'Waiting for phone pairing'
-            : !Number.isFinite(lastSeen) || lastSeen < threshold
+            : deviceMissingFromFreshSnapshots || !Number.isFinite(lastSeen) || lastSeen < threshold
               ? 'Disconnected'
               : location?.areaName || visit.current_area,
           currentIp: noPhoneInUse ? 'No phone use' : currentIp,
