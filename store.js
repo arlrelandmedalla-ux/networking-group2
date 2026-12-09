@@ -656,7 +656,7 @@ function createSqliteStore(database) {
     },
     async listRecords(today, date) {
       const query = `
-        SELECT users.daily_number AS id, visits.id AS visitId, users.name,
+        SELECT users.daily_number AS id, visits.id AS visitId, users.name, users.email,
           visits.daily_key AS date,
           visits.current_area AS currentArea, visits.current_ip AS currentIp,
           visits.time_in AS timeIn, visits.time_out AS timeOut
@@ -1380,6 +1380,7 @@ async function createFirestoreStore() {
           date: visit.daily_key,
           visitId: visit.id,
           name: usersById.get(visit.user_id).name,
+          email: usersById.get(visit.user_id).email,
           currentArea: visit.current_area,
           currentIp: visit.current_ip,
           timeIn: visit.time_in,

@@ -96,6 +96,7 @@ test('SQLite store supports visitor registration, tracking, records, and admin s
   const records = await store.listRecords('2025-01-03', 'all');
   assert.equal(records.length, 1);
   assert.equal(records[0].name, registration.name);
+  assert.equal(records[0].email, registration.email);
   assert.ok(records[0].timeOut);
   assert.equal(await store.deleteVisit(timeIn.visitId), true);
   assert.equal(await store.deleteVisit(timeIn.visitId), false);
@@ -187,6 +188,9 @@ test('admin-generated guest passes receive unique daily IDs without an email', a
   const activeGuest = (await store.listActiveUsers(dailyKey)).find((user) => user.id === firstGuest.user.daily_number);
   assert.equal(activeGuest.currentArea, 'No phone use');
   assert.equal(activeGuest.currentIp, 'No phone use');
+  await store.toggleVisit(firstGuest.user.qr_token, dailyKey);
+  const guestRecord = (await store.listRecords(dailyKey, 'all')).find((record) => record.name === 'Walk-in One');
+  assert.equal(guestRecord.email, '');
 });
 
 test('active tracking uses the daily QR ID instead of the global user ID', () => {
