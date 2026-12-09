@@ -719,10 +719,8 @@ app.get('/api/admin/collector/devices', requireAdmin, asyncRoute(async (request,
 
 app.get('/api/admin/tracking', requireAdmin, asyncRoute(async (request, response) => {
   const store = await storePromise;
-  const [activeUsers, collector] = await Promise.all([
-    store.listActiveUsers(currentDayKey()),
-    getCollectorDevicesPayload(store)
-  ]);
+  const collector = await getCollectorDevicesPayload(store);
+  const activeUsers = await store.listActiveUsers(currentDayKey(), collector.devices);
   response.set('Cache-Control', 'no-store').json({ activeUsers, collector });
 }));
 

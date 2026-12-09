@@ -600,7 +600,7 @@ function createSqliteStore(database) {
       const result = database.prepare('DELETE FROM device_bindings WHERE device_id = ?').run(deviceId);
       return Boolean(result.changes);
     },
-    async listActiveUsers(dailyKey) {
+    async listActiveUsers(dailyKey, routerDevices) {
       const users = database.prepare(`
         SELECT users.id AS userId, COALESCE(users.daily_number, users.id) AS id,
           users.name, users.email, visits.current_area AS currentArea,
@@ -612,24 +612,26 @@ function createSqliteStore(database) {
       const deviceEmails = new Map(database.prepare('SELECT device_id, email FROM device_bindings').all()
         .map((binding) => [binding.device_id, binding.email]));
       const latestLocations = new Map();
-      const snapshots = database.prepare(`
-        SELECT area_name, observed_at, devices_json FROM router_snapshots
-        ORDER BY observed_at, router_ip
-      `).all();
-      snapshots.forEach((snapshot) => {
-        const observedAt = timestampMilliseconds(snapshot.observed_at);
-        JSON.parse(snapshot.devices_json).forEach((device) => {
-          const email = deviceEmails.get(device.deviceId);
-          if (!email) return;
-          const current = latestLocations.get(email);
-          if (!current || observedAt >= current.observedAt) {
-            latestLocations.set(email, {
-              areaName: snapshot.area_name,
-              ipAddress: device.ipAddress,
-              observedAt
-            });
-          }
-        });
+      const devices = routerDevices || database.prepare(`
+        SELECT area_name AS areaName, observed_at AS observedAt, devices_json AS devicesJson
+        FROM router_snapshots ORDER BY observed_at, router_ip
+      `).all().flatMap((snapshot) => JSON.parse(snapshot.devicesJson).map((device) => ({
+        ...device,
+        areaName: snapshot.areaName,
+        observedAt: snapshot.observedAt
+      })));
+      devices.forEach((device) => {
+        const email = deviceEmails.get(device.deviceId);
+        if (!email) return;
+        const observedAt = timestampMilliseconds(device.observedAt);
+        const current = latestLocations.get(email);
+        if (!current || observedAt >= current.observedAt) {
+          latestLocations.set(email, {
+            areaName: device.areaName,
+            ipAddress: device.ipAddress,
+            observedAt
+          });
+        }
       });
       return users.map((user) => {
         const location = latestLocations.get(user.email);
@@ -1309,7 +1311,7 @@ async function createFirestoreStore() {
       await ref.delete();
       return true;
     },
-    async listActiveUsers(dailyKey) {
+    async listActiveUsers(dailyKey, routerDevices) {
       const snapshot = await visits.where('daily_key', '==', dailyKey).get();
       const open = snapshot.docs.map((doc) => doc.data()).filter((visit) => !visit.time_out);
       const usersById = new Map();
@@ -1319,30 +1321,32 @@ async function createFirestoreStore() {
         if (user) usersById.set(visit.user_id, await ensureDailyNumber(user.ref));
       }));
       const threshold = Date.now() - 60000;
-      const [bindingSnapshot, routerSnapshot] = await Promise.all([
-        deviceBindings.get(),
-        routerSnapshots.get()
-      ]);
+      const bindingSnapshot = await deviceBindings.get();
       const emailByDevice = new Map(bindingSnapshot.docs.map((binding) => [
         binding.id,
         binding.data().email
       ]));
       const latestLocations = new Map();
-      routerSnapshot.docs.forEach((snapshot) => {
+      const devices = routerDevices || (await routerSnapshots.get()).docs.flatMap((snapshot) => {
         const data = snapshot.data();
-        const observedAt = timestampMilliseconds(data.observed_at);
-        data.devices.forEach((device) => {
-          const email = emailByDevice.get(device.deviceId);
-          if (!email) return;
-          const current = latestLocations.get(email);
-          if (!current || observedAt >= current.observedAt) {
-            latestLocations.set(email, {
-              areaName: data.area_name,
-              ipAddress: device.ipAddress,
-              observedAt
-            });
-          }
-        });
+        return data.devices.map((device) => ({
+          ...device,
+          areaName: data.area_name,
+          observedAt: data.observed_at
+        }));
+      });
+      devices.forEach((device) => {
+        const email = emailByDevice.get(device.deviceId);
+        if (!email) return;
+        const observedAt = timestampMilliseconds(device.observedAt);
+        const current = latestLocations.get(email);
+        if (!current || observedAt >= current.observedAt) {
+          latestLocations.set(email, {
+            areaName: device.areaName,
+            ipAddress: device.ipAddress,
+            observedAt
+          });
+        }
       });
       return open.filter((visit) => usersById.has(visit.user_id)).map((visit) => {
         const user = usersById.get(visit.user_id);

@@ -297,6 +297,13 @@ test('authenticated router snapshots update a visitor area without visitor heart
   assert.equal(movedAutomatically.data[0].id, registration.data.id);
   assert.equal(movedAutomatically.data[0].currentArea, 'Area 2');
   assert.equal(movedAutomatically.data[0].currentIp, '192.168.3.101');
+  const movedTracking = await api('/api/admin/tracking', { cookie });
+  assert.equal(movedTracking.data.activeUsers[0].currentArea, 'Area 2');
+  assert.equal(movedTracking.data.activeUsers[0].currentIp, '192.168.3.101');
+  const movedDevice = movedTracking.data.collector.devices.find((entry) => (
+    entry.deviceId === device.deviceId && entry.ipAddress === '192.168.3.101'
+  ));
+  assert.equal(movedDevice.areaName, movedTracking.data.activeUsers[0].currentArea);
 
   const secondDevice = {
     deviceId: 'c'.repeat(64),
