@@ -94,10 +94,10 @@
             </span>
             <p class="eyebrow">VISITOR SIGN IN</p>
             <h2>Sign in to GatePass</h2>
-            <p class="muted">Enter the email you use for GatePass to open today's pass or create one.</p>
+            <p class="muted">Enter your @gmail.com address to open today's pass or create one.</p>
             <form id="email-form">
               <label for="email">Email address</label>
-              <input id="email" name="email" type="email" maxlength="254" autocomplete="email" autocapitalize="none" spellcheck="false" required placeholder="you@example.com">
+              <input id="email" name="email" type="email" maxlength="254" autocomplete="email" autocapitalize="none" spellcheck="false" pattern=".+@gmail\.com" title="Use a Gmail address ending in @gmail.com" required placeholder="you@gmail.com">
               <button class="primary" type="submit">Continue <span aria-hidden="true">→</span></button>
             </form>
             <p id="email-message" class="message" role="alert"></p>
@@ -260,7 +260,7 @@
                   <label for="admin-qr-name">Visitor name</label>
                   <input id="admin-qr-name" maxlength="100" required placeholder="e.g. Alex Rivera">
                   <label for="admin-qr-email">Email address (optional)</label>
-                  <input id="admin-qr-email" type="email" maxlength="254" autocapitalize="none" spellcheck="false" placeholder="visitor@example.com">
+                  <input id="admin-qr-email" type="email" maxlength="254" autocapitalize="none" spellcheck="false" pattern=".+@gmail\.com" title="Use a Gmail address ending in @gmail.com" placeholder="visitor@gmail.com">
                   <button class="primary" type="submit">Generate QR</button>
                 </form>
                 <div id="admin-qr-result" class="qr-result admin-qr-result hidden">

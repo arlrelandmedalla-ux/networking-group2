@@ -130,25 +130,25 @@ test('authenticated router snapshots update a visitor area without visitor heart
   const otherClientId = 'd'.repeat(64);
   const visitorAccess = await api('/api/access', {
     method: 'POST',
-    body: { email: 'visitor@example.com', clientId }
+    body: { email: 'visitor@gmail.com', clientId }
   });
   assert.equal(visitorAccess.response.status, 200);
   assert.deepEqual(visitorAccess.data, { requiresPassword: false });
 
   const registration = await api('/api/register', {
     method: 'POST',
-    body: { name: 'Tracked Visitor', email: 'visitor@example.com', clientId }
+    body: { name: 'Tracked Visitor', email: 'visitor@gmail.com', clientId }
   });
   const blockedVisitorAccess = await api('/api/access', {
     method: 'POST',
-    body: { email: 'visitor@example.com', clientId: otherClientId }
+    body: { email: 'visitor@gmail.com', clientId: otherClientId }
   });
   assert.equal(blockedVisitorAccess.response.status, 409);
   assert.equal(blockedVisitorAccess.data.code, 'VISITOR_SESSION_ACTIVE');
   assert.match(blockedVisitorAccess.data.error, /Please try another account after midnight/);
   const blockedDuplicateRegistration = await api('/api/register', {
     method: 'POST',
-    body: { name: 'Another Visitor', email: 'visitor@example.com', clientId: otherClientId }
+    body: { name: 'Another Visitor', email: 'visitor@gmail.com', clientId: otherClientId }
   });
   assert.equal(blockedDuplicateRegistration.response.status, 409);
   assert.equal(blockedDuplicateRegistration.data.code, 'VISITOR_SESSION_ACTIVE');
@@ -224,7 +224,7 @@ test('authenticated router snapshots update a visitor area without visitor heart
   });
   assert.equal(heartbeat.response.status, 200);
   const active = await api('/api/admin/active-users', { cookie });
-  assert.equal(active.data[0].email, 'visitor@example.com');
+  assert.equal(active.data[0].email, 'visitor@gmail.com');
   assert.equal(active.data[0].id, registration.data.id);
   assert.equal(active.data[0].currentArea, 'Area 1');
   assert.equal(active.data[0].currentIp, '192.168.2.102');

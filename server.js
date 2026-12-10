@@ -81,7 +81,8 @@ function validEmailAddress(value) {
   if (localPart.startsWith('.') || localPart.endsWith('.') || localPart.includes('..')) return false;
   if (!/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+$/i.test(localPart)) return false;
   const labels = domain.split('.');
-  return labels.length > 1
+  return domain.toLowerCase() === 'gmail.com'
+    && labels.length > 1
     && labels[labels.length - 1].length >= 2
     && labels.every((label) => (
       label.length > 0
@@ -257,7 +258,7 @@ app.post('/api/register', asyncRoute(async (request, response) => {
   const clientId = String(request.body.clientId || '');
   if (!name || name.length > 100) return response.status(400).json({ error: 'Enter a name between 1 and 100 characters.' });
   if (!validEmailAddress(email)) {
-    return response.status(400).json({ error: 'Enter a valid email address.' });
+    return response.status(400).json({ error: 'Enter a valid @gmail.com address.' });
   }
   if (!/^[a-f0-9]{64}$/.test(clientId)) {
     return response.status(400).json({ error: 'Could not identify this browser session. Enable site storage and retry.' });
@@ -354,7 +355,7 @@ app.post('/api/admin/visitors/qr', requireAdmin, asyncRoute(async (request, resp
     return response.status(400).json({ error: 'Enter a name between 1 and 100 characters.' });
   }
   if (email && !validEmailAddress(email)) {
-    return response.status(400).json({ error: 'Enter a valid email address or leave it blank.' });
+    return response.status(400).json({ error: 'Enter a valid @gmail.com address or leave it blank.' });
   }
   const store = await storePromise;
   const dailyKey = currentDayKey();
@@ -402,7 +403,7 @@ app.post('/api/access', asyncRoute(async (request, response) => {
   const email = String(request.body.email || '').trim().toLowerCase();
   const clientId = String(request.body.clientId || '');
   if (!validEmailAddress(email)) {
-    return response.status(400).json({ error: 'Enter a valid email address.' });
+    return response.status(400).json({ error: 'Enter a valid @gmail.com address.' });
   }
   if (email === adminEmail) return response.json({ requiresPassword: true });
   if (!/^[a-f0-9]{64}$/.test(clientId)) {

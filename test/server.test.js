@@ -105,13 +105,20 @@ test('HTTP API persists SQLite data and admin session across server restarts', a
     body: { email: 'not-an-email' }
   });
   assert.equal(invalidAccess.response.status, 400);
-  assert.equal(invalidAccess.data.error, 'Enter a valid email address.');
+  assert.equal(invalidAccess.data.error, 'Enter a valid @gmail.com address.');
 
   const malformedAccess = await api('/api/access', {
     method: 'POST',
     body: { email: 'first..last@example.com' }
   });
   assert.equal(malformedAccess.response.status, 400);
+
+  const nonGmailAccess = await api('/api/access', {
+    method: 'POST',
+    body: { email: 'visitor@example.com' }
+  });
+  assert.equal(nonGmailAccess.response.status, 400);
+  assert.equal(nonGmailAccess.data.error, 'Enter a valid @gmail.com address.');
 
   const invalidRegistration = await api('/api/register', {
     method: 'POST',
@@ -122,12 +129,23 @@ test('HTTP API persists SQLite data and admin session across server restarts', a
     }
   });
   assert.equal(invalidRegistration.response.status, 400);
-  assert.equal(invalidRegistration.data.error, 'Enter a valid email address.');
+  assert.equal(invalidRegistration.data.error, 'Enter a valid @gmail.com address.');
+
+  const nonGmailRegistration = await api('/api/register', {
+    method: 'POST',
+    body: {
+      name: 'Test Visitor',
+      email: 'visitor@example.com',
+      clientId: 'c'.repeat(64)
+    }
+  });
+  assert.equal(nonGmailRegistration.response.status, 400);
+  assert.equal(nonGmailRegistration.data.error, 'Enter a valid @gmail.com address.');
 
   const visitorClientId = 'c'.repeat(64);
   const visitorAccess = await api('/api/access', {
     method: 'POST',
-    body: { email: 'visitor@example.com', clientId: visitorClientId },
+    body: { email: 'visitor@gmail.com', clientId: visitorClientId },
     ip: '198.51.100.40'
   });
   assert.equal(visitorAccess.response.status, 200);
@@ -135,7 +153,7 @@ test('HTTP API persists SQLite data and admin session across server restarts', a
 
   const registration = await api('/api/register', {
     method: 'POST',
-    body: { name: 'Test Visitor', email: 'Visitor@Example.com', clientId: visitorClientId },
+    body: { name: 'Test Visitor', email: 'Visitor@Gmail.com', clientId: visitorClientId },
     ip: '198.51.100.40'
   });
   assert.equal(registration.response.status, 201);
@@ -166,14 +184,14 @@ test('HTTP API persists SQLite data and admin session across server restarts', a
 
   const sameDayAccess = await api('/api/access', {
     method: 'POST',
-    body: { email: 'visitor@example.com', clientId: visitorClientId }
+    body: { email: 'visitor@gmail.com', clientId: visitorClientId }
   });
   assert.equal(sameDayAccess.data.registration.id, registration.data.id);
   assert.equal(sameDayAccess.data.registration.token, registration.data.token);
 
   const duplicateVisitorAccess = await api('/api/access', {
     method: 'POST',
-    body: { email: 'visitor@example.com', clientId: 'd'.repeat(64) }
+    body: { email: 'visitor@gmail.com', clientId: 'd'.repeat(64) }
   });
   assert.equal(duplicateVisitorAccess.response.status, 409);
   assert.equal(duplicateVisitorAccess.data.code, 'VISITOR_SESSION_ACTIVE');
@@ -197,7 +215,7 @@ test('HTTP API persists SQLite data and admin session across server restarts', a
   const generatedRegisteredQr = await api('/api/admin/visitors/qr', {
     method: 'POST',
     cookie,
-    body: { name: 'Admin Name', email: 'visitor@example.com' }
+    body: { name: 'Admin Name', email: 'visitor@gmail.com' }
   });
   assert.equal(generatedRegisteredQr.response.status, 200);
   assert.equal(generatedRegisteredQr.data.id, registration.data.id);
@@ -226,19 +244,19 @@ test('HTTP API persists SQLite data and admin session across server restarts', a
   const generatedEmailQr = await api('/api/admin/visitors/qr', {
     method: 'POST',
     cookie,
-    body: { name: 'Email Visitor', email: 'admin-created@example.com' }
+    body: { name: 'Email Visitor', email: 'admin-created@gmail.com' }
   });
   assert.equal(generatedEmailQr.response.status, 201);
   assert.equal(generatedEmailQr.data.id, 3);
   const firstDeviceAccess = await api('/api/access', {
     method: 'POST',
-    body: { email: 'admin-created@example.com', clientId: 'e'.repeat(64) }
+    body: { email: 'admin-created@gmail.com', clientId: 'e'.repeat(64) }
   });
   assert.equal(firstDeviceAccess.data.registration.id, generatedEmailQr.data.id);
   assert.equal(firstDeviceAccess.data.registration.token, generatedEmailQr.data.token);
   const blockedSecondDevice = await api('/api/access', {
     method: 'POST',
-    body: { email: 'admin-created@example.com', clientId: 'f'.repeat(64) }
+    body: { email: 'admin-created@gmail.com', clientId: 'f'.repeat(64) }
   });
   assert.equal(blockedSecondDevice.response.status, 409);
   assert.equal(blockedSecondDevice.data.code, 'VISITOR_SESSION_ACTIVE');
@@ -246,7 +264,7 @@ test('HTTP API persists SQLite data and admin session across server restarts', a
   const repeatedGeneratedEmailQr = await api('/api/admin/visitors/qr', {
     method: 'POST',
     cookie,
-    body: { name: 'Updated Email Visitor', email: 'admin-created@example.com' }
+    body: { name: 'Updated Email Visitor', email: 'admin-created@gmail.com' }
   });
   assert.equal(repeatedGeneratedEmailQr.response.status, 409);
 
@@ -287,13 +305,13 @@ test('HTTP API persists SQLite data and admin session across server restarts', a
   assert.equal(deletedEmailQr.response.status, 204);
   const deletedEmailAccess = await api('/api/access', {
     method: 'POST',
-    body: { email: 'admin-created@example.com', clientId: 'e'.repeat(64) }
+    body: { email: 'admin-created@gmail.com', clientId: 'e'.repeat(64) }
   });
   assert.equal(deletedEmailAccess.response.status, 410);
   const reusedDeletedEmail = await api('/api/admin/visitors/qr', {
     method: 'POST',
     cookie,
-    body: { name: 'Email Visitor Again', email: 'admin-created@example.com' }
+    body: { name: 'Email Visitor Again', email: 'admin-created@gmail.com' }
   });
   assert.equal(reusedDeletedEmail.response.status, 409);
   const passListAfterEmailDelete = await api('/api/admin/visitors/qr', { cookie });
@@ -355,7 +373,7 @@ test('HTTP API persists SQLite data and admin session across server restarts', a
   const records = await api('/api/admin/records?date=all', { cookie });
   assert.equal(records.data.length, 2);
   assert.ok(records.data.every((record) => record.name === 'Test Visitor' && record.id === registration.data.id));
-  assert.ok(records.data.every((record) => record.email === 'visitor@example.com'));
+  assert.ok(records.data.every((record) => record.email === 'visitor@gmail.com'));
   assert.ok(records.data.every((record) => record.date === registration.data.date));
   assert.equal(new Set(records.data.map((record) => record.visitId)).size, 2);
   const deletedVisit = await api(`/api/admin/records/${records.data[0].visitId}`, {
