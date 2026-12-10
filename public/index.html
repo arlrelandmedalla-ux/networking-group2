@@ -97,7 +97,7 @@
             <p class="muted">Enter the email you use for GatePass to open today's pass or create one.</p>
             <form id="email-form">
               <label for="email">Email address</label>
-              <input id="email" name="email" type="email" maxlength="254" autocomplete="email" required placeholder="you@example.com">
+              <input id="email" name="email" type="email" maxlength="254" autocomplete="email" autocapitalize="none" spellcheck="false" required placeholder="you@example.com">
               <button class="primary" type="submit">Continue <span aria-hidden="true">→</span></button>
             </form>
             <p id="email-message" class="message" role="alert"></p>
@@ -260,7 +260,7 @@
                   <label for="admin-qr-name">Visitor name</label>
                   <input id="admin-qr-name" maxlength="100" required placeholder="e.g. Alex Rivera">
                   <label for="admin-qr-email">Email address (optional)</label>
-                  <input id="admin-qr-email" type="email" maxlength="254" placeholder="visitor@example.com">
+                  <input id="admin-qr-email" type="email" maxlength="254" autocapitalize="none" spellcheck="false" placeholder="visitor@example.com">
                   <button class="primary" type="submit">Generate QR</button>
                 </form>
                 <div id="admin-qr-result" class="qr-result admin-qr-result hidden">
@@ -289,7 +289,7 @@
               <div class="card">
                 <form id="records-form" class="records-filter"><label for="records-date">Select date</label><input id="records-date" type="date" required><button class="primary" type="submit">View selected date</button><button id="all-records" class="secondary" type="button">All records</button></form>
                 <p id="records-message" class="message" role="status"></p>
-                <div class="table-wrap"><table><thead><tr><th>Visitor ID · Date</th><th>Name</th><th>Area</th><th>Time in</th><th>Time out</th><th>Action</th></tr></thead><tbody id="records-table"><tr><td colspan="6" class="empty">Choose a date or view all records.</td></tr></tbody></table></div>
+                <div class="table-wrap"><table><thead><tr><th>Visitor ID · Date</th><th>Name</th><th>Email</th><th>Area</th><th>Time in</th><th>Time out</th><th>Action</th></tr></thead><tbody id="records-table"><tr><td colspan="7" class="empty">Choose a date or view all records.</td></tr></tbody></table></div>
               </div>
             </section>
           </div>

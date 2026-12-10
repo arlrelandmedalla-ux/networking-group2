@@ -74,6 +74,22 @@ function validPrivateIpv4(value) {
     || (first === 192 && second === 168);
 }
 
+function validEmailAddress(value) {
+  if (value.length > 254) return false;
+  const [localPart, domain, ...extraParts] = value.split('@');
+  if (!localPart || localPart.length > 64 || !domain || extraParts.length) return false;
+  if (localPart.startsWith('.') || localPart.endsWith('.') || localPart.includes('..')) return false;
+  if (!/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+$/i.test(localPart)) return false;
+  const labels = domain.split('.');
+  return labels.length > 1
+    && labels[labels.length - 1].length >= 2
+    && labels.every((label) => (
+      label.length > 0
+      && label.length <= 63
+      && /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i.test(label)
+    ));
+}
+
 function validPairingUrl(value) {
   if (value === null) return true;
   try {
@@ -240,7 +256,7 @@ app.post('/api/register', asyncRoute(async (request, response) => {
   const email = String(request.body.email || '').trim().toLowerCase();
   const clientId = String(request.body.clientId || '');
   if (!name || name.length > 100) return response.status(400).json({ error: 'Enter a name between 1 and 100 characters.' });
-  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+  if (!validEmailAddress(email)) {
     return response.status(400).json({ error: 'Enter a valid email address.' });
   }
   if (!/^[a-f0-9]{64}$/.test(clientId)) {
@@ -337,7 +353,7 @@ app.post('/api/admin/visitors/qr', requireAdmin, asyncRoute(async (request, resp
   if (!name || name.length > 100) {
     return response.status(400).json({ error: 'Enter a name between 1 and 100 characters.' });
   }
-  if (email.length > 254 || (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
+  if (email && !validEmailAddress(email)) {
     return response.status(400).json({ error: 'Enter a valid email address or leave it blank.' });
   }
   const store = await storePromise;
@@ -385,7 +401,7 @@ app.get('/api/admin/me', (request, response) => response.json({ authenticated: B
 app.post('/api/access', asyncRoute(async (request, response) => {
   const email = String(request.body.email || '').trim().toLowerCase();
   const clientId = String(request.body.clientId || '');
-  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+  if (!validEmailAddress(email)) {
     return response.status(400).json({ error: 'Enter a valid email address.' });
   }
   if (email === adminEmail) return response.json({ requiresPassword: true });

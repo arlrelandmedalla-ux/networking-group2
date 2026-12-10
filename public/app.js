@@ -283,6 +283,14 @@ $('#email-form').addEventListener('submit', async (event) => {
   }
 });
 
+for (const emailInput of [$('#email'), $('#admin-qr-email')]) {
+  emailInput.addEventListener('input', () => {
+    const cursorPosition = emailInput.selectionStart;
+    emailInput.value = emailInput.value.toLowerCase();
+    if (cursorPosition !== null) emailInput.setSelectionRange(cursorPosition, cursorPosition);
+  });
+}
+
 $('#welcome-next').addEventListener('click', () => {
   $('#email-message').textContent = '';
   showVisitorLogin();
@@ -853,7 +861,7 @@ function rowHtml(user) {
     ? formatClock(user.timeOut)
     : '<span class="not-timed-out">Not timed out</span>';
   const area = user.email ? (user.currentArea || 'Unmapped') : 'No phone use';
-  return `<td>${visitorId}</td><td>${escapeHtml(user.name)}</td><td>${escapeHtml(area)}</td><td>${formatClock(user.timeIn)}</td><td>${timeOut}</td><td><button class="delete-record" type="button" data-id="${user.visitId}" aria-label="Delete visit record ${user.id}" title="Delete record"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16m-10 0V4h4v3m4 0-.8 13H6.8L6 7m3 3v7m6-7v7"></path></svg></button></td>`;
+  return `<td>${visitorId}</td><td>${escapeHtml(user.name)}</td><td>${escapeHtml(user.email || '—')}</td><td>${escapeHtml(area)}</td><td>${formatClock(user.timeIn)}</td><td>${timeOut}</td><td><button class="delete-record" type="button" data-id="${user.visitId}" aria-label="Delete visit record ${user.id}" title="Delete record"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16m-10 0V4h4v3m4 0-.8 13H6.8L6 7m3 3v7m6-7v7"></path></svg></button></td>`;
 }
 let recordsDateFilter = 'all';
 async function loadRecords(date) {
@@ -861,7 +869,7 @@ async function loadRecords(date) {
   const records = await api(`/api/admin/records?date=${encodeURIComponent(date)}`);
   const body = $('#records-table');
   const emptyMessage = date === 'all' ? 'No records yet.' : 'No records for this date.';
-  body.innerHTML = records.length ? records.map((user) => `<tr>${rowHtml(user)}</tr>`).join('') : `<tr><td colspan="6" class="empty">${emptyMessage}</td></tr>`;
+  body.innerHTML = records.length ? records.map((user) => `<tr>${rowHtml(user)}</tr>`).join('') : `<tr><td colspan="7" class="empty">${emptyMessage}</td></tr>`;
 }
 $('#records-table').addEventListener('click', async (event) => {
   const button = event.target.closest('.delete-record');

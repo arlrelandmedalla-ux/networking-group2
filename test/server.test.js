@@ -107,6 +107,23 @@ test('HTTP API persists SQLite data and admin session across server restarts', a
   assert.equal(invalidAccess.response.status, 400);
   assert.equal(invalidAccess.data.error, 'Enter a valid email address.');
 
+  const malformedAccess = await api('/api/access', {
+    method: 'POST',
+    body: { email: 'first..last@example.com' }
+  });
+  assert.equal(malformedAccess.response.status, 400);
+
+  const invalidRegistration = await api('/api/register', {
+    method: 'POST',
+    body: {
+      name: 'Test Visitor',
+      email: 'visitor@-invalid.example',
+      clientId: 'c'.repeat(64)
+    }
+  });
+  assert.equal(invalidRegistration.response.status, 400);
+  assert.equal(invalidRegistration.data.error, 'Enter a valid email address.');
+
   const visitorClientId = 'c'.repeat(64);
   const visitorAccess = await api('/api/access', {
     method: 'POST',
@@ -118,7 +135,7 @@ test('HTTP API persists SQLite data and admin session across server restarts', a
 
   const registration = await api('/api/register', {
     method: 'POST',
-    body: { name: 'Test Visitor', email: 'visitor@example.com', clientId: visitorClientId },
+    body: { name: 'Test Visitor', email: 'Visitor@Example.com', clientId: visitorClientId },
     ip: '198.51.100.40'
   });
   assert.equal(registration.response.status, 201);
@@ -338,6 +355,7 @@ test('HTTP API persists SQLite data and admin session across server restarts', a
   const records = await api('/api/admin/records?date=all', { cookie });
   assert.equal(records.data.length, 2);
   assert.ok(records.data.every((record) => record.name === 'Test Visitor' && record.id === registration.data.id));
+  assert.ok(records.data.every((record) => record.email === 'visitor@example.com'));
   assert.ok(records.data.every((record) => record.date === registration.data.date));
   assert.equal(new Set(records.data.map((record) => record.visitId)).size, 2);
   const deletedVisit = await api(`/api/admin/records/${records.data[0].visitId}`, {
