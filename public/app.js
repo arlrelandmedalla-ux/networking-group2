@@ -856,12 +856,12 @@ function formatClock(value) {
     });
 }
 function rowHtml(user) {
-  const visitorId = user.date ? `${user.id} · ${escapeHtml(user.date)}` : user.id;
+  const visitorId = `<span class="record-visitor-id">ID ${escapeHtml(String(user.id))}</span>${user.date ? `<span class="record-visit-date">${escapeHtml(user.date)}</span>` : ''}`;
   const timeOut = user.timeOut
     ? formatClock(user.timeOut)
     : '<span class="not-timed-out">Not timed out</span>';
   const area = user.email ? (user.currentArea || 'Unmapped') : 'No phone use';
-  return `<td>${visitorId}</td><td>${escapeHtml(user.name)}</td><td>${escapeHtml(user.email || '—')}</td><td>${escapeHtml(area)}</td><td>${formatClock(user.timeIn)}</td><td>${timeOut}</td><td><button class="delete-record" type="button" data-id="${user.visitId}" aria-label="Delete visit record ${user.id}" title="Delete record"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16m-10 0V4h4v3m4 0-.8 13H6.8L6 7m3 3v7m6-7v7"></path></svg></button></td>`;
+  return `<td class="record-id-date">${visitorId}</td><td>${escapeHtml(user.name)}</td><td>${escapeHtml(user.email || '—')}</td><td>${escapeHtml(area)}</td><td>${formatClock(user.timeIn)}</td><td>${timeOut}</td><td><button class="delete-record" type="button" data-id="${user.visitId}" aria-label="Delete visit record ${user.id}" title="Delete record"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16m-10 0V4h4v3m4 0-.8 13H6.8L6 7m3 3v7m6-7v7"></path></svg></button></td>`;
 }
 let recordsDateFilter = 'all';
 async function loadRecords(date) {
