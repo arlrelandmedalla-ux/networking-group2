@@ -973,26 +973,96 @@ $('#scan-form').addEventListener('submit', async (event) => {
   try { await submitScan($('#scan-token').value.trim()); }
   catch (error) { $('#scan-message').textContent = error.message; }
 });
-$('#scan-file').addEventListener('change', async (event) => {
-  const input = event.currentTarget;
-  const file = input.files[0];
+async function scanQrImageFile(file) {
   if (!file) return;
   if (scanInProgress) {
     $('#scan-message').textContent = 'A scan is already being processed. Please wait and try again.';
-    input.value = '';
+    $('#scan-file').value = '';
     return;
   }
+  scanInProgress = true;
   try {
     await stopCamera();
     await loadScannerLibrary();
     qrScanner = qrScanner || new Html5Qrcode('qr-reader');
     const decodedText = await qrScanner.scanFile(file, true);
-    await submitScan(decodedText);
+    await recordScan(decodedText);
   } catch (error) {
     $('#scan-message').textContent = `Could not read or process that QR image: ${error.message}`;
   } finally {
-    input.value = '';
+    scanInProgress = false;
+    $('#scan-file').value = '';
   }
+}
+$('#scan-file').addEventListener('change', (event) => {
+  scanQrImageFile(event.currentTarget.files[0]);
+});
+
+const scannerUpload = $('.scanner-upload');
+scannerUpload.addEventListener('dragover', (event) => {
+  event.preventDefault();
+  event.dataTransfer.dropEffect = 'copy';
+  scannerUpload.classList.add('is-dragging');
+});
+scannerUpload.addEventListener('dragleave', (event) => {
+  if (!scannerUpload.contains(event.relatedTarget)) scannerUpload.classList.remove('is-dragging');
+});
+scannerUpload.addEventListener('drop', async (event) => {
+  event.preventDefault();
+  scannerUpload.classList.remove('is-dragging');
+  const file = event.dataTransfer.files[0];
+  if (file) {
+    await scanQrImageFile(file);
+    return;
+  }
+
+  const droppedUrl = event.dataTransfer.getData('text/x-gatepass-qr')
+    || event.dataTransfer.getData('text/uri-list').split('\n').find((line) => line && !line.startsWith('#'))
+    || event.dataTransfer.getData('text/plain');
+  if (!droppedUrl) return;
+
+  try {
+    const url = new URL(droppedUrl, window.location.href);
+    const isPngDataUrl = url.protocol === 'data:' && /^data:image\/png;base64,/i.test(droppedUrl);
+    const isSameOriginQr = url.origin === window.location.origin && /^\/api\/qr\/[^/]+\.png$/.test(url.pathname);
+    if (!isPngDataUrl && !isSameOriginQr) throw new Error('Drop a GatePass-generated QR code or choose an image file.');
+    const response = await fetch(url.href, { cache: 'no-store', credentials: 'same-origin' });
+    if (!response.ok) throw new Error(`Could not load the generated QR image (HTTP ${response.status}).`);
+    const image = await response.blob();
+    if (!image.type.startsWith('image/')) throw new Error('The dropped item is not an image.');
+    await scanQrImageFile(new File([image], 'gatepass-generated-qr.png', { type: image.type }));
+  } catch (error) {
+    $('#scan-message').textContent = `Could not use the dropped QR image: ${error.message}`;
+  }
+});
+
+[$('#admin-qr-image'), $('#generated-qr-detail-image')].forEach((image) => {
+  image.addEventListener('dragstart', (event) => {
+    if (!image.currentSrc && !image.src) {
+      event.preventDefault();
+      return;
+    }
+    event.dataTransfer.effectAllowed = 'copy';
+    const source = image.currentSrc || image.src;
+    event.dataTransfer.setData('text/x-gatepass-qr', source);
+    event.dataTransfer.setData('text/plain', source);
+  });
+});
+
+function formatPersonName(value) {
+  return value.toLowerCase().replace(/(^|[\s'-])(\p{L})/gu, (_match, separator, letter) => (
+    `${separator}${letter.toUpperCase()}`
+  ));
+}
+
+const adminQrName = $('#admin-qr-name');
+adminQrName.addEventListener('input', () => {
+  const start = adminQrName.selectionStart;
+  const end = adminQrName.selectionEnd;
+  const formatted = formatPersonName(adminQrName.value);
+  if (formatted === adminQrName.value) return;
+  adminQrName.value = formatted;
+  if (start !== null && end !== null) adminQrName.setSelectionRange(start, end);
 });
 $('#admin-qr-form').addEventListener('submit', async (event) => {
   event.preventDefault();
@@ -1004,7 +1074,7 @@ $('#admin-qr-form').addEventListener('submit', async (event) => {
     const registration = await api('/api/admin/visitors/qr', {
       method: 'POST',
       body: JSON.stringify({
-        name: $('#admin-qr-name').value.trim(),
+        name: formatPersonName($('#admin-qr-name').value).trim(),
         email: $('#admin-qr-email').value.trim()
       })
     });

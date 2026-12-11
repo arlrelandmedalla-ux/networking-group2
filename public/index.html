@@ -211,7 +211,7 @@
               <div class="dashboard-heading"><div><p class="eyebrow">Daily overview</p><h2>Home</h2></div></div>
               <div class="card">
                 <h3>Router LAN IP and Area Mapping</h3>
-                <p class="muted">Ilagay ang admin/LAN IP ng bawat Mercusys router, hindi IP ng visitor o WAN IP. I-click ang naka-save na router IP para ipakita ang Chrome window ng collector; mag-login doon kung hihingin. Pagkatapos, ini-scan ng collector ang router at kusang nagre-refresh ang tracker. Halimbawa: 192.168.2.1 = Area 1; 192.168.3.1 = Area 2.</p>
+                <p class="muted">Enter the admin/LAN IP address for each Mercusys router, not a visitor or WAN IP address. Click a saved router IP address to open the collector's Chrome window; sign in there if prompted. The collector will then scan the router and refresh the tracker automatically. Example: 192.168.2.1 = Area 1; 192.168.3.1 = Area 2.</p>
                 <form id="router-form" class="router-form">
                   <div id="router-inputs"><div class="router-row"><input class="router-ip" placeholder="192.168.2.1" aria-label="Router LAN IP address" required><input class="area-name" placeholder="Area 1" aria-label="Area name" required><button class="remove-row" type="button" aria-label="Remove row">×</button></div></div>
                   <div class="form-actions"><button id="add-router-row" class="secondary" type="button">+ Add another</button><button class="primary" type="submit">Save mappings</button></div>
@@ -223,7 +223,7 @@
               <div class="dashboard-heading"><div><p class="eyebrow">Live overview</p><h2>Tracking</h2></div><span id="last-updated" class="muted"></span></div>
               <div class="card">
                 <div class="table-heading">
-                  <div><h3>Connected-device tracking</h3><p class="muted">Sa Windows laptop na nakakonekta sa mga router, i-set up nang isang beses ang collector para awtomatiko itong tumakbo sa pag-sign in; hindi kailangang patakbuhin ang <code>npm run dev</code>. Panatilihing bukas ang laptop at router networks. Sabay na nagre-refresh ang connected devices at current area kada 3 segundo; bagong device muna. I-pair ang phone nang isang beses sa visitor QR page; awtomatikong ili-link ang susunod na router kapag na-detect ang device.</p></div>
+                  <div><h3>Connected-device tracking</h3><p class="muted">On the Windows laptop connected to the routers, set up the collector once to start automatically when you sign in; you do not need to run <code>npm run dev</code>. Keep the laptop on and connected to the router networks. Connected devices and their current areas refresh every 3 seconds, with new devices shown first. Pair a phone once from the visitor QR page; when another router detects the device, it will be linked automatically.</p></div>
                   <button id="refresh-collector-devices" class="secondary" type="button">Refresh tracking</button>
                 </div>
                 <p id="collector-message" class="message collector-message" role="status"></p>
@@ -247,7 +247,7 @@
                 <div id="qr-reader"></div>
                 <button id="start-camera" class="primary camera-button" type="button">Open camera</button>
                 <div class="scanner-upload">
-                  <label for="scan-file">Or upload a visitor QR image</label>
+                  <label for="scan-file">Choose a visitor QR image or drag a generated QR here</label>
                   <input id="scan-file" type="file" accept="image/*">
                 </div>
                 <form id="scan-form" class="scan-form"><label for="scan-token">QR token or QR URL</label><input id="scan-token" placeholder="Paste token or URL"><button class="primary" type="submit">Confirm scan</button></form>
@@ -258,13 +258,13 @@
                 <p class="muted">Name is required. Email is optional. Email QR passes use the visitor’s daily account and can be generated once per email each day. Deleting a QR revokes it but preserves visitor history. Without an email, the QR is a guest pass with no phone tracking.</p>
                 <form id="admin-qr-form" class="admin-qr-form">
                   <label for="admin-qr-name">Visitor name</label>
-                  <input id="admin-qr-name" maxlength="100" required placeholder="e.g. Alex Rivera">
+                  <input id="admin-qr-name" maxlength="100" required placeholder="e.g. Alex Rivera" autocomplete="name">
                   <label for="admin-qr-email">Email address (optional)</label>
                   <input id="admin-qr-email" type="email" maxlength="254" autocapitalize="none" spellcheck="false" pattern=".+@gmail\.com" title="Use a Gmail address ending in @gmail.com" placeholder="visitor@gmail.com">
                   <button class="primary" type="submit">Generate QR</button>
                 </form>
                 <div id="admin-qr-result" class="qr-result admin-qr-result hidden">
-                  <img id="admin-qr-image" alt="Generated visitor QR code">
+                  <img id="admin-qr-image" alt="Generated visitor QR code" draggable="true">
                   <p id="admin-qr-caption"></p>
                   <a id="admin-qr-download" class="secondary download-button" href="#" download="gatepass-visitor-qr.png">Download QR as PNG</a>
                   <button id="admin-qr-done" class="secondary done-button" type="button">Done</button>
@@ -274,7 +274,7 @@
                   <p id="generated-qr-message" class="message" role="status"></p>
                   <div id="generated-qr-items" class="generated-qr-name-list"></div>
                   <div id="generated-qr-detail" class="generated-qr-detail hidden">
-                    <img id="generated-qr-detail-image" alt="Selected visitor QR code">
+                    <img id="generated-qr-detail-image" alt="Selected visitor QR code" draggable="true">
                     <strong id="generated-qr-detail-name"></strong>
                     <p id="generated-qr-detail-meta"></p>
                     <a id="generated-qr-detail-download" class="secondary generated-qr-download" href="#" download>Download QR as PNG</a>

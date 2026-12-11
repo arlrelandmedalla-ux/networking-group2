@@ -17,6 +17,11 @@ button { cursor: pointer; }.primary, .secondary { border: 0; border-radius: 7px;
 @media (max-width: 600px) { .topbar { align-items: flex-start; flex-direction: column; gap: 14px; } main { padding: 25px 12px; }.card { padding: 20px; }.user-card h2 { font-size: 2rem; }.router-row { grid-template-columns: 1fr 1fr 34px; }.table-heading { align-items: flex-start; flex-direction: column; gap: 2px; }th, td { white-space: nowrap; } }
 @media (max-width: 760px) { .admin-layout { grid-template-columns: 1fr; }.admin-sidebar { position: static; grid-template-columns: repeat(5, 1fr); }.sidebar-title { display: none; }.side-nav { justify-content: center; padding: 10px 6px; }.side-nav span { font-size: .78rem; }.side-nav.sign-out { margin-top: 0; } }
 
+.scanner-upload { padding: 14px; border: 1px dashed var(--line); border-radius: 10px; transition: border-color .15s ease, background-color .15s ease; }
+.scanner-upload.is-dragging { border-color: var(--cyan); background: rgba(63, 192, 255, .1); }
+#admin-qr-image, #generated-qr-detail-image { cursor: grab; }
+#admin-qr-image:active, #generated-qr-detail-image:active { cursor: grabbing; }
+
 :root {
   color-scheme: dark;
   color: #e7f2ff;
