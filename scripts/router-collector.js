@@ -46,6 +46,11 @@ function validIpv4(value) {
 function isTransientRequestError(error) {
   if (error instanceof TypeError && error.message === 'fetch failed') return true;
   if (error?.name === 'AbortError' || error?.name === 'TimeoutError') return true;
+  if (error?.code === 'ERR_NON_JSON_RESPONSE') {
+    return error.status === 200
+      || error.status === 429
+      || (error.status >= 500 && error.status < 600);
+  }
   return Number.isInteger(error?.status)
     && (error.status === 429 || (error.status >= 500 && error.status < 600));
 }
@@ -240,8 +245,8 @@ async function collectRouterDevices(page, routerIp) {
   }
 }
 
-async function requestJson(baseUrl, secret, route, options = {}) {
-  const response = await fetch(new URL(route, baseUrl), {
+async function requestJson(baseUrl, secret, route, options = {}, fetchImpl = (...args) => fetch(...args)) {
+  const response = await fetchImpl(new URL(route, baseUrl), {
     method: options.method || 'GET',
     headers: {
       Authorization: `Bearer ${secret}`,
@@ -250,7 +255,17 @@ async function requestJson(baseUrl, secret, route, options = {}) {
     body: options.body ? JSON.stringify(options.body) : undefined,
     signal: AbortSignal.timeout(15000)
   });
-  const payload = await response.json();
+  let payload;
+  try {
+    payload = await response.json();
+  } catch {
+    const error = new Error(
+      `Collector API returned a non-JSON response (HTTP ${response.status}, ${response.headers.get('content-type') || 'unknown content type'}).`
+    );
+    error.status = response.status;
+    error.code = 'ERR_NON_JSON_RESPONSE';
+    throw error;
+  }
   if (!response.ok) {
     const error = new Error(payload.error || `Collector API returned HTTP ${response.status}.`);
     error.status = response.status;
@@ -675,5 +690,6 @@ module.exports = {
   openCollectorRouterWindow,
   openConnectedDevicesCard,
   waitForManualLogin,
-  rememberRouterContext
+  rememberRouterContext,
+  requestJson
 };

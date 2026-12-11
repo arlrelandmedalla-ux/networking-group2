@@ -20,7 +20,8 @@ const {
   openCollectorRouterWindow,
   openConnectedDevicesCard,
   waitForManualLogin,
-  rememberRouterContext
+  rememberRouterContext,
+  requestJson
 } = require('../scripts/router-collector');
 
 test('collector skips the Basic menu when the connected devices card is already shown', async () => {
@@ -434,7 +435,32 @@ test('collector retries transient API failures but not configuration or authenti
   assert.equal(isTransientRequestError(new TypeError('fetch failed')), true);
   assert.equal(isTransientRequestError(Object.assign(new Error('Unavailable'), { status: 503 })), true);
   assert.equal(isTransientRequestError(Object.assign(new Error('Unauthorized'), { status: 401 })), false);
+  assert.equal(isTransientRequestError(Object.assign(new Error('HTML response'), {
+    code: 'ERR_NON_JSON_RESPONSE',
+    status: 200
+  })), true);
+  assert.equal(isTransientRequestError(Object.assign(new Error('Unauthorized HTML response'), {
+    code: 'ERR_NON_JSON_RESPONSE',
+    status: 401
+  })), false);
   assert.equal(isTransientRequestError(new TypeError('Invalid URL')), false);
+});
+
+test('collector reports non-JSON app responses without exposing the response body', async () => {
+  await assert.rejects(
+    requestJson('https://tracker.example', 'secret', '/api/collector/config', {}, async () => new Response(
+      '<!doctype html><title>Temporary error</title>',
+      { status: 200, headers: { 'Content-Type': 'text/html' } }
+    )),
+    (error) => {
+      assert.equal(error.code, 'ERR_NON_JSON_RESPONSE');
+      assert.equal(error.status, 200);
+      assert.match(error.message, /HTTP 200, text\/html/);
+      assert.doesNotMatch(error.message, /Temporary error/);
+      assert.equal(isTransientRequestError(error), true);
+      return true;
+    }
+  );
 });
 
 test('collector prioritizes each newly requested router refresh once', () => {

@@ -66,7 +66,7 @@ The browser cannot report the Wi-Fi access point when it is closed. Vercel also 
 
 The Admin dashboard must be open on the same laptop as the collector to open router Chrome windows; this control request uses `127.0.0.1`. Visitor pairing continues to use each router's LAN address.
 
-The startup task writes its status and scan errors to the ignored `router-collector-task.log` file in the project root.
+The startup task writes its status and scan errors to the ignored `router-collector-task.log` file in the project root. Temporary app API failures, including HTML error pages, are logged and retried instead of stopping the local collector.
 
 5. Visitors enter their email on the device they will use for tracking. The first browser to access an account claims it until midnight; another phone or computer using the same email is blocked with an account-in-use message. The first detected phone is connected automatically. Keep the visitor QR page open while moving between routers; new router device IDs are linked automatically. The browser profile is used to recognize the active device; clearing site data or switching browsers counts as a different device. The page checks automatically every five seconds, and the browser may ask to allow local-network access. The phone and collector laptop must be able to communicate on the Wi-Fi; guest-network client isolation can block pairing.
 
